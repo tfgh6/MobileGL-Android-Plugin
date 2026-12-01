@@ -4,9 +4,7 @@ package top.mobilegl.plugin.selftest
 import android.app.Service
 import android.content.Intent
 import android.os.Bundle
-import android.os.Handler
 import android.os.IBinder
-import android.os.Looper
 import android.os.Process
 import android.os.ResultReceiver
 import androidx.core.os.BundleCompat
@@ -24,6 +22,11 @@ import java.io.File
  */
 class SelfTestWorkerService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onDestroy() {
+        super.onDestroy()
+        Process.killProcess(Process.myPid())
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val receiver = intent?.extras?.let {
@@ -67,9 +70,6 @@ class SelfTestWorkerService : Service() {
 
     private fun finishWorker(startId: Int) {
         stopSelf(startId)
-        Handler(Looper.getMainLooper()).postDelayed({
-            Process.killProcess(Process.myPid())
-        }, PROCESS_EXIT_DELAY_MS)
     }
 
     companion object {
@@ -80,6 +80,5 @@ class SelfTestWorkerService : Service() {
         const val EXTRA_ERROR = "error"
         const val RESULT_OK = 1
         const val RESULT_ERROR = 2
-        private const val PROCESS_EXIT_DELAY_MS = 2_000L
     }
 }

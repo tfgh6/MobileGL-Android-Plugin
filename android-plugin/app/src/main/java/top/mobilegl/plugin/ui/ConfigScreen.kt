@@ -5,8 +5,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
-import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -16,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -32,16 +31,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import top.mobilegl.plugin.config.PluginConfig
 import top.mobilegl.plugin.config.RuntimeConfigText
 import top.mobilegl.plugin.config.RuntimeConfigWriter
+import top.mobilegl.plugin.R
+import top.mobilegl.plugin.storage.AllFilesAccess
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-
-private val DEFAULT_CONFIG = RuntimeConfigText.DEFAULT_TEMPLATE
 
 @Composable
 internal fun ConfigScreen(
@@ -58,17 +58,29 @@ internal fun ConfigScreen(
     val palette = LocalColorOsPalette.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    fun readLatest(): String = if (writer.hasAllFilesAccess()) {
-        writer.readShared() ?: writer.readPrivate() ?: DEFAULT_CONFIG
-    } else {
-        writer.readPrivate() ?: writer.readShared() ?: DEFAULT_CONFIG
+    val defaultConfig = remember(context) {
+        RuntimeConfigText.defaultTemplate(
+            context.getString(R.string.mobilegl_default_backend),
+        )
     }
-    val initialText = remember { readLatest() }
-    var text by remember { mutableStateOf(initialText) }
-    var lastPersistedText by remember { mutableStateOf(initialText) }
+    fun readLatest(): String = if (writer.hasAllFilesAccess()) {
+        writer.readShared() ?: writer.readPrivate() ?: defaultConfig
+    } else {
+        writer.readPrivate() ?: writer.readShared() ?: defaultConfig
+    }
+    var text by remember { mutableStateOf("") }
+    var lastPersistedText by remember { mutableStateOf("") }
+    var loading by remember { mutableStateOf(true) }
     var saving by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var showExitDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        val latest = withContext(Dispatchers.IO) { readLatest() }
+        text = latest
+        lastPersistedText = latest
+        loading = false
+    }
 
     suspend fun persist(rawText: String): Boolean {
         if (rawText == lastPersistedText) return true
@@ -113,6 +125,23 @@ internal fun ConfigScreen(
         }
     }
 
+    if (loading) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 28.dp),
+        ) {
+            ColorOsCard {
+                Text(
+                    text = "正在读取 runtime.conf…",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = palette.inkSecondary,
+                )
+            }
+        }
+        return
+    }
+
     Column(
         modifier = Modifier
             .verticalScroll(rememberScrollState())
@@ -133,10 +162,10 @@ internal fun ConfigScreen(
         StaggeredReveal(2) {
             ColorOsCard {
                 ColorOsPill(
-                    text = if (status.sharedWritten) {
-                        "共享配置已连接"
-                    } else {
-                        "仅应用私有副本"
+                    text = when {
+                        status.pending -> "正在检查共享配置"
+                        status.sharedWritten -> "共享配置已连接"
+                        else -> "仅应用私有副本"
                     },
                     color = if (status.sharedWritten) palette.accentDeep else palette.warning,
                 )
@@ -156,10 +185,10 @@ internal fun ConfigScreen(
                 )
                 Spacer(Modifier.height(5.dp))
                 Text(
-                    text = if (status.sharedWritten) {
-                        "启动器进程可以读取当前配置。"
-                    } else {
-                        "尚未写入共享路径：" + (status.reason ?: "权限不足")
+                    text = when {
+                        status.pending -> "正在检查启动器进程能否读取共享配置。"
+                        status.sharedWritten -> "启动器进程可以读取当前配置。"
+                        else -> "尚未写入共享路径：" + (status.reason ?: "权限不足")
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = palette.ink,
@@ -187,14 +216,14 @@ internal fun ConfigScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                     ColorOsButton(
                         text = "恢复模板",
-                        onClick = { text = DEFAULT_CONFIG },
+                        onClick = { text = defaultConfig },
                         filled = false,
                         modifier = Modifier.weight(1f),
                     )
-                    if (!hasAllFilesAccess()) {
+                    if (!AllFilesAccess.isGranted(context)) {
                         ColorOsButton(
                             text = "授予文件权限",
-                            onClick = { openAllFilesSettings(context) },
+                            onClick = { AllFilesAccess.openSettings(context) },
                             filled = false,
                             modifier = Modifier.weight(1f),
                         )
@@ -384,7 +413,9 @@ private fun ConfigOptionRow(
             key = item.key,
             text = text,
             defaultValue = item.defaultValue,
-            onToggle = { onChange(item.key, onOff(it)) },
+            onToggle = {
+                onChange(item.key, RuntimeConfigText.encodeEnabled(it))
+            },
         )
     }
 }
@@ -440,15 +471,17 @@ private fun OptionText(
         OutlinedTextField(
             value = value,
             onValueChange = {
-                value = it
-                onChange(it.replace('\n', ' ').replace('\r', ' '))
+                val sanitized = it.filter(Char::isDigit).take(9).ifEmpty { defaultValue }
+                value = sanitized
+                onChange(sanitized)
             },
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(18.dp),
             label = { Text(label) },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             supportingText = {
                 Text(
-                    text = key,
+                    text = "$key · 非负整数",
                     style = MaterialTheme.typography.labelSmall,
                 )
             },
@@ -466,7 +499,9 @@ private fun OptionToggle(
     onToggle: (Boolean) -> Unit,
 ) {
     val palette = LocalColorOsPalette.current
-    val enabled = RuntimeConfigText.read(text, key, defaultValue) == "1"
+    val enabled = RuntimeConfigText.isEnabled(
+        RuntimeConfigText.read(text, key, defaultValue),
+    )
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -487,21 +522,5 @@ private fun OptionToggle(
             )
         }
         ColorOsToggle(checked = enabled, onCheckedChange = onToggle)
-    }
-}
-
-private fun onOff(value: Boolean): String = if (value) "1" else "0"
-
-private fun openAllFilesSettings(context: Context) {
-    val packageUri = Uri.parse("package:" + context.packageName)
-    runCatching {
-        context.startActivity(
-            Intent(
-                Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                packageUri,
-            ),
-        )
-    }.onFailure {
-        context.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
     }
 }

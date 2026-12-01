@@ -33,7 +33,6 @@
             android:name=".ui.MainActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
             android:exported="true"
-            android:label="${appLabel}"
             android:theme="@style/Theme.MobileGLPlugin">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -44,7 +43,7 @@
         <activity
             android:name=".PostActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
-            android:exported="true"
+            android:exported="false"
             android:theme="@style/Theme.MobileGLPlugin" />
 
         <activity

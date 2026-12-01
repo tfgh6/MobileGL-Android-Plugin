@@ -49,8 +49,8 @@ internal fun KernelSuSegmentedColumn(
 @Composable
 internal fun KernelSuGroupLabel(
     title: String,
-    subtitle: String? = null,
     modifier: Modifier = Modifier,
+    subtitle: String? = null,
 ) {
     ColorOsSectionHeader(
         title = title,
@@ -132,6 +132,7 @@ internal fun KernelSuSwitchItem(
 }
 
 @Composable
+@Suppress("ModifierParameter")
 internal fun KernelSuChoiceItem(
     title: String,
     summary: String? = null,

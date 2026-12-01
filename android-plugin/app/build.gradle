@@ -9,6 +9,38 @@ plugins {
 // and to bundle SimpleFPEWrapper.
 def mobileGlPrebuiltLibsDir = (findProperty('mobilegl.prebuiltLibsDir') ?: System.getenv('ORG_GRADLE_PROJECT_mobilegl.prebuiltLibsDir') ?: '').toString().trim()
 def mobileGlUseSfpew = (findProperty('mobilegl.sfpew') ?: (mobileGlPrebuiltLibsDir ? 'true' : 'false')).toString().toBoolean()
+def mobileGlPrebuiltLibsDirFile = mobileGlPrebuiltLibsDir
+        ? rootProject.file(mobileGlPrebuiltLibsDir)
+        : null
+def configSchemaFile = rootProject.file('config/config-schema.json')
+def configSchema = new groovy.json.JsonSlurper().parse(configSchemaFile)
+def configSectionItems = configSchema.sections.collectMany { section -> section.items }
+def configOptionItems = configSectionItems.findAll { item -> item.kind != 'heading' }
+def configOptionsByKey = [:]
+configOptionItems.each { item ->
+    if (configOptionsByKey.put(item.key as String, item) != null) {
+        throw new GradleException("Duplicate config schema key: ${item.key}")
+    }
+}
+configOptionItems.findAll { it.kind == 'select' }.each { item ->
+    if (!(item['default'] in item.options)) {
+        throw new GradleException(
+                "Default value for ${item.key} is not present in its options"
+        )
+    }
+}
+configSchema.launcher.options.each { exposed ->
+    if (!configOptionsByKey.containsKey(exposed.key)) {
+        throw new GradleException(
+                "Launcher option references unknown config key: ${exposed.key}"
+        )
+    }
+}
+if (!configOptionsByKey.containsKey(configSchema.launcher.backendKey)) {
+    throw new GradleException(
+            "Launcher backend references unknown config key: ${configSchema.launcher.backendKey}"
+    )
+}
 
 def mobileGlEnvString = { backendType ->
     def env = [
@@ -17,7 +49,7 @@ def mobileGlEnvString = { backendType ->
             MOBILEGL_BACKEND_TYPE: backendType,
     ]
     if (mobileGlUseSfpew) {
-        env['SFPEW_EGL'] = 'libMobileGL.so'
+        env['SFPEW_EGL'] = configOptionsByKey['SFPEW_EGL']['default']
     }
     env.collect { key, value -> "${key}=${value}" }.join(':')
 }
@@ -44,6 +76,39 @@ def mobileGlAbiFilters = {
             .findAll { !it.isEmpty() }
 }
 
+def requiredMobileGlPrebuiltLibs = [
+        'libMobileGL.so',
+        'libMobileGLServer.so',
+]
+if (mobileGlUseSfpew) {
+    requiredMobileGlPrebuiltLibs += 'libSfpew_real.so'
+}
+
+if (mobileGlPrebuiltLibsDirFile != null) {
+    if (!mobileGlPrebuiltLibsDirFile.isDirectory()) {
+        throw new GradleException(
+                "mobilegl.prebuiltLibsDir does not exist: ${mobileGlPrebuiltLibsDirFile.absolutePath}"
+        )
+    }
+    mobileGlAbiFilters().each { abi ->
+        requiredMobileGlPrebuiltLibs.each { libraryName ->
+            def library = new File(mobileGlPrebuiltLibsDirFile, "${abi}/${libraryName}")
+            if (!library.isFile() || library.length() == 0L) {
+                throw new GradleException(
+                        "Missing required prebuilt native library: ${library.absolutePath}"
+                )
+            }
+        }
+    }
+    def unsupportedProxyAbis = mobileGlAbiFilters().findAll { it != 'arm64-v8a' }
+    if (!unsupportedProxyAbis.isEmpty()) {
+        throw new GradleException(
+                "RendererProxy currently supports only arm64-v8a; unsupported ABI(s): " +
+                        unsupportedProxyAbis.join(', ')
+        )
+    }
+}
+
 // RendererPlugin-v2 (Zalith Launcher) config. This mirrors the upstream Kotlin DSL
 // output: a JSON document stored in @string/config and referenced from the
 // "fclPlugin_V2" manifest meta-data. The launcher substitutes the "**|" prefix with
@@ -53,25 +118,52 @@ def mobileGlRendererDisplayName = { String backendType -> 'MobileGL' }
 def mobileGlMinMCVer = null
 def mobileGlMaxMCVer = null
 def mobileGlRendererConfig = { String backendType ->
-    def values = ['DirectGLES', 'DirectVulkan']
-    def env = [
-            [type: 'NormalEnv', key: 'LIBGL_ES', value: '3'],
-            [type: 'NormalEnv', key: 'POJAV_RENDERER', value: 'opengles3'],
-            [type: 'SelectableEnv', key: 'MOBILEGL_BACKEND_TYPE',
-             title: [key: 'mobilegl_backend_type_title'], check: true,
-             items: [defaultValue: backendType, values: values]],
-            [type: 'ToggleableEnv', key: 'MOBILEGL_DISABLE_TIMERQUERY', value: '1',
-             title: [key: 'mobilegl_disable_timerquery_title'], toggle: false],
-            [type: 'SelectableEnv', key: 'MOBILEGL_SUBGROUP_EMULATION',
-             title: [key: 'mobilegl_disable_subgroup_title'],
-             items: [defaultValue: 'Auto', values: ['Auto', 'ForceOn', 'ForceOff']]],
-            [type: 'ToggleableEnv', key: 'MOBILEGL_MAGMA_R11G11B10F_FALLBACK', value: '1',
-             title: [key: 'mobilegl_r11g11b10f_fallback_title'], toggle: false],
-            [type: 'CustomizableEnv', key: 'MOBILEGL_FRAMES_IN_FLIGHT', defaultValue: '3'],
-            [type: 'ToggleableEnv', key: 'MOBILEGL_ESPRYT_USE_ANGLE', value: '1', toggle: false],
-            [type: 'ToggleableEnv', key: 'MOBILEGL_COHERENT_AS_FLUSH', value: '1', toggle: false],
-            [type: 'ToggleableEnv', key: 'MOBILEGL_RELAXED_SEMANTICS', value: '1', toggle: false],
+    def env = configSchema.launcher.normalEnv.collect { entry ->
+        [type: 'NormalEnv', key: entry.key, value: entry.value]
+    }
+    def backendItem = configOptionsByKey[configSchema.launcher.backendKey]
+    env << [
+            type : 'SelectableEnv',
+            key  : configSchema.launcher.backendKey,
+            title: [key: configSchema.launcher.backendTitle],
+            check: true,
+            items: [defaultValue: backendType, values: backendItem.options],
     ]
+    configSchema.launcher.options.each { exposed ->
+        def item = configOptionsByKey[exposed.key]
+        def entry
+        switch (item.kind) {
+            case 'select':
+                entry = [
+                        type : 'SelectableEnv',
+                        key  : item.key,
+                        items: [defaultValue: item['default'], values: item.options],
+                ]
+                if (exposed.check == true) entry.check = true
+                break
+            case 'toggle':
+                entry = [
+                        type  : 'ToggleableEnv',
+                        key   : item.key,
+                        value : '1',
+                        toggle: item['default'] == '1',
+                ]
+                break
+            case 'text':
+                entry = [
+                        type        : 'CustomizableEnv',
+                        key         : item.key,
+                        defaultValue: item['default'],
+                ]
+                break
+            default:
+                throw new GradleException(
+                        "Unsupported launcher config item kind: ${item.kind}"
+                )
+        }
+        if (exposed.title) entry.title = [key: exposed.title]
+        env << entry
+    }
     def glLib = !mobileGlPrebuiltLibsDir.isEmpty()
             ? '**|libRendererProxy.so'
             : (mobileGlUseSfpew ? '**|libSimpleFPEWrapper.so' : '**|libMobileGL.so')
@@ -118,6 +210,104 @@ def mobileGlMonthlyRevision = {
     }
 }()
 
+def generatedConfigDir = layout.buildDirectory
+        .dir('generated/source/configSchema')
+        .get()
+        .asFile
+def generatedOptionsFile = new File(
+        generatedConfigDir,
+        'top/mobilegl/plugin/ui/GeneratedConfigOptions.kt'
+)
+def generatedDefaultsFile = new File(
+        generatedConfigDir,
+        'top/mobilegl/plugin/config/GeneratedConfigDefaults.kt'
+)
+def kotlinString = { value ->
+    groovy.json.JsonOutput.toJson(value.toString())
+}
+def generateConfigSchema = tasks.register('generateConfigSchema') {
+    inputs.file(configSchemaFile)
+    outputs.files(generatedOptionsFile, generatedDefaultsFile)
+    doLast {
+        def renderItem = { item ->
+            switch (item.kind) {
+                case 'heading':
+                    return "ConfigItem.Heading(${kotlinString(item.title)})"
+                case 'toggle':
+                    return "ConfigItem.Toggle(" +
+                            "${kotlinString(item.label)}, " +
+                            "${kotlinString(item.key)}, " +
+                            "${kotlinString(item['default'])})"
+                case 'text':
+                    return "ConfigItem.Text(" +
+                            "${kotlinString(item.label)}, " +
+                            "${kotlinString(item.key)}, " +
+                            "${kotlinString(item['default'])})"
+                case 'select':
+                    def options = item.options.collect { kotlinString(it) }.join(', ')
+                    return "ConfigItem.Select(" +
+                            "${kotlinString(item.label)}, " +
+                            "${kotlinString(item.key)}, " +
+                            "listOf(${options}), " +
+                            "${kotlinString(item['default'])})"
+                default:
+                    throw new GradleException(
+                            "Unsupported config schema item kind: ${item.kind}"
+                    )
+            }
+        }
+        def sections = configSchema.sections.collect { section ->
+            def items = section.items.collect { renderItem(it) }
+                    .collect { "            ${it}," }
+                    .join('\n')
+            return """        ConfigSection(
+            title = ${kotlinString(section.title)},
+            items = listOf(
+$items
+            ),
+        )"""
+        }.join(',\n')
+
+        generatedOptionsFile.parentFile.mkdirs()
+        generatedOptionsFile.write(
+                """// SPDX-License-Identifier: LGPL-3.0-only
+// Generated from config/config-schema.json. Do not edit.
+package top.mobilegl.plugin.ui
+
+internal val generatedConfigSections: List<ConfigSection> = listOf(
+$sections
+)
+""",
+                'UTF-8'
+        )
+
+        def defaults = configOptionItems.collect { item ->
+            "    ${kotlinString(item.key)} to ${kotlinString(item['default'])},"
+        }.join('\n')
+        def normalEnv = configSchema.launcher.normalEnv.collect { entry ->
+            "    ${kotlinString(entry.key)} to ${kotlinString(entry.value)},"
+        }.join('\n')
+        generatedDefaultsFile.parentFile.mkdirs()
+        generatedDefaultsFile.write(
+                """// SPDX-License-Identifier: LGPL-3.0-only
+// Generated from config/config-schema.json. Do not edit.
+package top.mobilegl.plugin.config
+
+internal const val generatedConfigBackendKey = ${kotlinString(configSchema.launcher.backendKey)}
+
+internal val generatedConfigDefaults: Map<String, String> = linkedMapOf(
+$defaults
+)
+
+internal val generatedLauncherNormalEnv: Map<String, String> = linkedMapOf(
+$normalEnv
+)
+""",
+                'UTF-8'
+        )
+    }
+}
+
 android {
     namespace 'top.mobilegl.plugin'
     compileSdk 34
@@ -146,8 +336,8 @@ android {
         // strictly increasing across releases (monotonic within a month and
         // across month/year rollovers), so every build is an installable
         // upgrade. Max ~99_129999, well under Android's 2_100_000_000 ceiling.
-        versionCode 26070026
-        versionName '26.0.25'
+        versionCode 26070027
+        versionName '26.0.26'
 
         ndk {
             def abiFiltersOverride = mobileGlAbiFilters()
@@ -204,10 +394,12 @@ android {
         plugin {
             dimension 'profile'
         }
-        trace {
-            dimension 'profile'
-            applicationIdSuffix '.trace'
-            versionNameSuffix '-trace'
+        if (mobileGlPrebuiltLibsDir.isEmpty()) {
+            trace {
+                dimension 'profile'
+                applicationIdSuffix '.trace'
+                versionNameSuffix '-trace'
+            }
         }
     }
 
@@ -232,6 +424,17 @@ android {
                 keyPassword signingKeyPassword
             }
         }
+    } else if (fixedDebugKeystore.exists()) {
+        // Sideloaded releases have used this fixed certificate since v26.0.9.
+        // Keep it for upgrade compatibility unless CI secrets override it.
+        signingConfigs {
+            release {
+                storeFile fixedDebugKeystore
+                storePassword 'android'
+                keyAlias 'mobilegl'
+                keyPassword 'android'
+            }
+        }
     }
 
     buildTypes {
@@ -245,18 +448,23 @@ android {
             minifyEnabled false
             if (releaseSigningReady) {
                 signingConfig signingConfigs.release
+            } else if (fixedDebugKeystore.exists()) {
+                signingConfig signingConfigs.release
             }
         }
     }
 
-    // The trace-replay runner is only needed when this project builds its own
-    // native sources; prebuilt/official .so builds skip it (and need no NDK).
-    if (mobileGlPrebuiltLibsDir.isEmpty()) {
-        externalNativeBuild {
-            cmake {
-                path file('src/trace/cpp/CMakeLists.txt')
-                version '3.22.1'
-            }
+    // The renderer dispatcher is always built from this repository when using the
+    // prebuilt renderer payload. Source-tree builds use the upstream renderer directly
+    // and instead build the optional trace runner.
+    externalNativeBuild {
+        cmake {
+            path file(
+                    mobileGlPrebuiltLibsDir.isEmpty()
+                            ? 'src/trace/cpp/CMakeLists.txt'
+                            : 'src/main/cpp/renderer_proxy/CMakeLists.txt'
+            )
+            version '3.22.1'
         }
     }
 
@@ -269,22 +477,118 @@ android {
 
     sourceSets {
         main {
-            if (!mobileGlPrebuiltLibsDir.isEmpty()) {
-                jniLibs.srcDirs += mobileGlPrebuiltLibsDir
+            java.srcDirs += generatedConfigDir
+            if (mobileGlPrebuiltLibsDirFile != null) {
+                jniLibs.srcDirs += layout.buildDirectory.dir('generated/prebuiltJni').get().asFile
             }
         }
     }
 }
 
+tasks.matching { it.name == 'preBuild' }.configureEach {
+    dependsOn generateConfigSchema
+}
+
+def mobileGlFilteredPrebuiltJni = tasks.register('prepareMobileGlPrebuiltJni', Sync) {
+    onlyIf { mobileGlPrebuiltLibsDirFile != null }
+    if (mobileGlPrebuiltLibsDirFile != null) {
+        from mobileGlPrebuiltLibsDirFile
+        into layout.buildDirectory.dir('generated/prebuiltJni')
+        exclude '**/libRendererProxy.so'
+    }
+}
+
+tasks.matching {
+    it.name.startsWith('merge') &&
+            (it.name.contains('JniLibFolders') || it.name.endsWith('NativeLibs'))
+}.configureEach {
+    if (mobileGlPrebuiltLibsDirFile != null) {
+        dependsOn mobileGlFilteredPrebuiltJni
+    }
+}
+
 android.applicationVariants.configureEach { variant ->
     variant.outputs.configureEach {
-        outputFileName = "MobileGL-${variant.flavorName.capitalize()}-${variant.buildType.name}.apk"
+        def backend = variant.flavorName.replace('Plugin', '').capitalize()
+        if (variant.buildType.name == 'debug') {
+            outputFileName = "MobileGL-UI-Debug-v${variant.versionName}-${backend}.apk"
+        } else if (backend == 'Magma') {
+            outputFileName = "MobileGL-UI-v${variant.versionName}.apk"
+        } else {
+            outputFileName = "MobileGL-UI-v${variant.versionName}-${backend}.apk"
+        }
     }
 }
 
 androidComponents {
     onVariants(selector().withFlavor('profile', 'plugin')) { variant ->
         variant.packaging.jniLibs.excludes.add('**/libtrace_replay_runner.so')
+    }
+}
+
+if (mobileGlPrebuiltLibsDirFile != null) {
+    tasks.register('verifyMagmaPluginDebugApk') {
+        dependsOn 'assembleMagmaPluginDebug'
+        doLast {
+            def apk = layout.buildDirectory
+                    .file('outputs/apk/magmaPlugin/debug/MobileGL-UI-Debug-v26.0.26-Magma.apk')
+                    .get()
+                    .asFile
+            if (!apk.isFile()) {
+                throw new GradleException("APK was not created: ${apk.absolutePath}")
+            }
+            def expectedEntries = []
+            def packagedLibraries = ['libRendererProxy.so'] + requiredMobileGlPrebuiltLibs
+            mobileGlAbiFilters().each { abi ->
+                packagedLibraries.each { libraryName ->
+                    expectedEntries += "lib/${abi}/${libraryName}"
+                }
+            }
+            def zip = new java.util.zip.ZipFile(apk)
+            try {
+                def missing = expectedEntries.findAll { zip.getEntry(it) == null }
+                if (!missing.isEmpty()) {
+                    throw new GradleException(
+                            "APK is missing native libraries: ${missing.join(', ')}"
+                    )
+                }
+            } finally {
+                zip.close()
+            }
+            logger.lifecycle("Verified ${expectedEntries.size()} native libraries in ${apk.name}")
+        }
+    }
+
+    tasks.register('verifyMagmaPluginReleaseApk') {
+        dependsOn 'assembleMagmaPluginRelease'
+        doLast {
+            def apk = layout.buildDirectory
+                    .file('outputs/apk/magmaPlugin/release/MobileGL-UI-v26.0.26.apk')
+                    .get()
+                    .asFile
+            if (!apk.isFile()) {
+                throw new GradleException("APK was not created: ${apk.absolutePath}")
+            }
+            def expectedEntries = []
+            def packagedLibraries = ['libRendererProxy.so'] + requiredMobileGlPrebuiltLibs
+            mobileGlAbiFilters().each { abi ->
+                packagedLibraries.each { libraryName ->
+                    expectedEntries += "lib/${abi}/${libraryName}"
+                }
+            }
+            def zip = new java.util.zip.ZipFile(apk)
+            try {
+                def missing = expectedEntries.findAll { zip.getEntry(it) == null }
+                if (!missing.isEmpty()) {
+                    throw new GradleException(
+                            "APK is missing native libraries: ${missing.join(', ')}"
+                    )
+                }
+            } finally {
+                zip.close()
+            }
+            logger.lifecycle("Verified ${expectedEntries.size()} native libraries in ${apk.name}")
+        }
     }
 }
 

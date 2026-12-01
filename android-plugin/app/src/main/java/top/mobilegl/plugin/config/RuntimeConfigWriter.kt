@@ -2,8 +2,8 @@
 package top.mobilegl.plugin.config
 
 import android.content.Context
-import android.os.Build
 import android.os.Environment
+import top.mobilegl.plugin.storage.AllFilesAccess
 import java.io.File
 
 /**
@@ -17,12 +17,24 @@ import java.io.File
  * exports these values into the game process so the file stays authoritative for the plugin UI.
  */
 class RuntimeConfigWriter(private val context: Context) {
+    private val keyPattern = Regex("[A-Z][A-Z0-9_]{1,63}")
+
     data class Status(
         val sharedPath: String,
         val sharedWritten: Boolean,
         val privatePath: String,
         val privateWritten: Boolean,
         val reason: String? = null,
+        val pending: Boolean = false,
+    )
+
+    fun pendingStatus(): Status = Status(
+        sharedPath = sharedFile().absolutePath,
+        sharedWritten = false,
+        privatePath = privateFile().absolutePath,
+        privateWritten = false,
+        reason = "正在检查共享配置",
+        pending = true,
     )
 
     fun write(config: PluginConfig): Status {
@@ -32,16 +44,18 @@ class RuntimeConfigWriter(private val context: Context) {
             val entries = LinkedHashMap(config.env)
             entries["MOBILEGL_BACKEND_TYPE"] = config.backend
             entries.forEach { (key, value) ->
-                if (key.matches(Regex("[A-Z][A-Z0-9_]{1,63}"))) {
+                if (keyPattern.matches(key) && RuntimeConfigText.isSafeValue(value)) {
                     appendLine(key + "=" + value)
                 }
             }
             // Read by libRendererProxy.so before the launcher starts the game.
             appendLine("RENDERER_MODE=" + if (config.sfpewEnabled) "sfpew" else "direct")
-            config.activeRendererLibPath?.takeIf { it.isNotBlank() }?.let { appendLine("RENDERER_SO=" + it) }
+            config.activeRendererLibPath
+                ?.takeIf { it.isNotBlank() && RuntimeConfigText.isSafeValue(it) }
+                ?.let { appendLine("RENDERER_SO=" + it) }
         }
 
-        val shared = File("/sdcard/MobileGL/runtime.conf")
+        val shared = sharedFile()
         var sharedWritten = false
         var reason: String? = null
         try {
@@ -56,7 +70,7 @@ class RuntimeConfigWriter(private val context: Context) {
             }
         }
 
-        val private = File(context.filesDir, "plugin/runtime.conf")
+        val private = privateFile()
         var privateWritten = false
         try {
             private.parentFile?.mkdirs()
@@ -75,19 +89,19 @@ class RuntimeConfigWriter(private val context: Context) {
     }
 
     fun readShared(): String? {
-        val shared = File("/sdcard/MobileGL/runtime.conf")
+        val shared = sharedFile()
         return runCatching { if (shared.isFile) shared.readText() else null }.getOrNull()
     }
 
     fun readPrivate(): String? {
-        val private = File(context.filesDir, "plugin/runtime.conf")
+        val private = privateFile()
         return runCatching { if (private.isFile) private.readText() else null }.getOrNull()
     }
 
     fun writeRaw(text: String): Status {
         var sharedWritten = false
         var reason: String? = null
-        val shared = File("/sdcard/MobileGL/runtime.conf")
+        val shared = sharedFile()
         try {
             shared.parentFile?.mkdirs()
             writeAtomically(shared, text)
@@ -95,7 +109,7 @@ class RuntimeConfigWriter(private val context: Context) {
         } catch (t: Throwable) {
             reason = if (!hasAllFilesAccess()) "未授予“所有文件访问权限”，共享路径不可写" else t.message
         }
-        val privateFile = File(context.filesDir, "plugin/runtime.conf")
+        val privateFile = privateFile()
         val privateWritten = runCatching {
             privateFile.parentFile?.mkdirs()
             writeAtomically(privateFile, text)
@@ -105,12 +119,12 @@ class RuntimeConfigWriter(private val context: Context) {
     }
 
     fun hasAllFilesAccess(): Boolean {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            Environment.isExternalStorageManager()
-        } else {
-            true
-        }
+        return AllFilesAccess.isGranted(context)
     }
+
+    private fun sharedFile(): File = File(Environment.getExternalStorageDirectory(), "MobileGL/runtime.conf")
+
+    private fun privateFile(): File = File(context.filesDir, "plugin/runtime.conf")
 
     private fun writeAtomically(target: File, text: String) {
         val tmp = File(target.parentFile, ".${target.name}.${System.nanoTime()}.tmp")

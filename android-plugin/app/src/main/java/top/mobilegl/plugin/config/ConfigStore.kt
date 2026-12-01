@@ -15,17 +15,30 @@ class ConfigStore(private val context: Context) {
     @Synchronized
     fun load(): PluginConfig {
         dir.mkdirs()
+        val fallbackBackend = defaultBackend()
         if (!file.isFile) {
-            return PluginConfig(backend = defaultBackend(), env = PluginConfig.defaultEnv(defaultBackend()))
+            return PluginConfig(
+                backend = fallbackBackend,
+                env = PluginConfig.defaultEnv(fallbackBackend),
+            )
         }
         return try {
-            PluginConfig.fromJson(JSONObject(file.readText()))
+            PluginConfig.fromJson(JSONObject(file.readText()), fallbackBackend)
         } catch (t: Throwable) {
             if (backup.isFile) {
-                runCatching { PluginConfig.fromJson(JSONObject(backup.readText())) }
-                    .getOrElse { PluginConfig(backend = defaultBackend(), env = PluginConfig.defaultEnv(defaultBackend())) }
+                runCatching {
+                    PluginConfig.fromJson(JSONObject(backup.readText()), fallbackBackend)
+                }.getOrElse {
+                    PluginConfig(
+                        backend = fallbackBackend,
+                        env = PluginConfig.defaultEnv(fallbackBackend),
+                    )
+                }
             } else {
-                PluginConfig(backend = defaultBackend(), env = PluginConfig.defaultEnv(defaultBackend()))
+                PluginConfig(
+                    backend = fallbackBackend,
+                    env = PluginConfig.defaultEnv(fallbackBackend),
+                )
             }
         }
     }

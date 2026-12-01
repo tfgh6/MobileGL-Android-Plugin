@@ -4,6 +4,7 @@ package top.mobilegl.plugin.ui
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import top.mobilegl.plugin.config.generatedConfigDefaults
 
 class ConfigOptionsTest {
     @Test
@@ -61,6 +62,25 @@ class ConfigOptionsTest {
             "MOBILEGL_ESPRYT_VAO_SHADOW",
         ).forEach { key ->
             assertEquals("Auto", selects.getValue(key).defaultValue)
+        }
+    }
+
+    @Test
+    fun generatedDefaultsMatchEveryEditableOption() {
+        ConfigOptions.sections.flatMap { it.items }.forEach { item ->
+            val key = when (item) {
+                is ConfigItem.Select -> item.key
+                is ConfigItem.Text -> item.key
+                is ConfigItem.Toggle -> item.key
+                is ConfigItem.Heading -> null
+            } ?: return@forEach
+            val defaultValue = when (item) {
+                is ConfigItem.Select -> item.defaultValue
+                is ConfigItem.Text -> item.defaultValue
+                is ConfigItem.Toggle -> item.defaultValue
+                is ConfigItem.Heading -> error("unreachable")
+            }
+            assertEquals(defaultValue, generatedConfigDefaults[key])
         }
     }
 }

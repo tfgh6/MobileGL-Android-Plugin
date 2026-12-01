@@ -1,5 +1,6 @@
 package top.mobilegl.plugin;
 
+import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.graphics.Typeface;
 import android.os.Bundle;
@@ -18,6 +19,7 @@ import org.json.JSONObject;
 import java.lang.ref.WeakReference;
 import java.util.Locale;
 
+@SuppressLint("SetTextI18n")
 public final class PostActivity extends Activity {
     private static final String TAG = "MobileGLPost";
 
@@ -441,6 +443,7 @@ public final class PostActivity extends Activity {
      * "external library" feature: the library is loaded with System.load so the
      * JNI symbol resolves from it, and the packaged lib stays untouched.
      */
+    @SuppressLint("UnsafeDynamicallyLoadedCode")
     public static String runDriverPostJsonFrom(String absolutePath) {
         if (absolutePath == null || absolutePath.isEmpty()) {
             return runDriverPostJson();

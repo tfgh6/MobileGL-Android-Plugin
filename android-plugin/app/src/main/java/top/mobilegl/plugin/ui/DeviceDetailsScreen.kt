@@ -14,7 +14,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import top.mobilegl.plugin.config.PluginConfig
-import top.mobilegl.plugin.selftest.GlInfoProbe
 import top.mobilegl.plugin.selftest.SelfTestResult
 
 @Composable
@@ -23,13 +22,16 @@ internal fun DeviceDetailsScreen(
     report: SelfTestResult?,
     probing: Boolean,
     externalCount: Int,
-    glInfo: GlInfoProbe.Info?,
 ) {
     val palette = LocalColorOsPalette.current
     val context = LocalContext.current
-    val info = remember(report, glInfo, config.activeRendererVersion, config.activeRendererCommit) {
-        deviceInfo(context, report, glInfo, config)
+    val info = remember(report, config.activeRendererVersion, config.activeRendererCommit) {
+        deviceInfo(context, report, config)
     }
+    val driverVerdict = listOfNotNull(
+        info.glesVerdict?.let { "OpenGL ES: $it" },
+        info.vulkanVerdict?.let { "Vulkan: $it" },
+    ).joinToString(" · ").ifBlank { "未检测到" }
 
     Column(
         modifier = Modifier
@@ -60,7 +62,9 @@ internal fun DeviceDetailsScreen(
                     {
                         KernelSuListItem(
                             title = if (probing) "正在检测 GPU" else info.gpu,
-                            summary = "当前图形处理器",
+                            summary = info.vulkanRenderer
+                                ?: info.glesRenderer
+                                ?: "驱动自检未返回渲染器信息",
                             badge = "GPU",
                             badgeBackground = palette.accentSoft,
                             badgeForeground = palette.accentDeep,
@@ -80,8 +84,20 @@ internal fun DeviceDetailsScreen(
                     },
                     {
                         KernelSuInfoItem(
-                            label = "渲染后端",
-                            value = config.backend,
+                            label = "OpenGL 渲染器",
+                            value = info.glesRenderer ?: "未检测到",
+                        )
+                    },
+                    {
+                        KernelSuInfoItem(
+                            label = "Vulkan 渲染器",
+                            value = info.vulkanRenderer ?: "未检测到",
+                        )
+                    },
+                    {
+                        KernelSuInfoItem(
+                            label = "驱动自检",
+                            value = driverVerdict,
                         )
                     },
                 ),
@@ -98,6 +114,7 @@ internal fun DeviceDetailsScreen(
                     { KernelSuInfoItem("Android", Build.VERSION.RELEASE) },
                     { KernelSuInfoItem("内存", info.memory) },
                     { KernelSuInfoItem("外部库", "${externalCount} 个") },
+                    { KernelSuInfoItem("运行后端", config.backend) },
                 ),
             )
         }
@@ -108,7 +125,7 @@ internal fun DeviceDetailsScreen(
         StaggeredReveal(6) {
             KernelSuSegmentedColumn(
                 items = listOf(
-                    { KernelSuInfoItem("核心版本", info.coreVersion) },
+                    { KernelSuInfoItem("核心版本", info.coreVersion ?: "未检测到") },
                     {
                         KernelSuInfoItem(
                             label = "提交",

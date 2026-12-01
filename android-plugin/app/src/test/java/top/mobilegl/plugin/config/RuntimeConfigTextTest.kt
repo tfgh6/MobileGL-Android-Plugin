@@ -39,6 +39,40 @@ class RuntimeConfigTextTest {
     }
 
     @Test
+    fun defaultTemplateUsesTheSelectedFlavorBackend() {
+        val template = RuntimeConfigText.defaultTemplate("DirectGLES")
+
+        assertEquals(
+            "DirectGLES",
+            RuntimeConfigText.read(template, "MOBILEGL_BACKEND_TYPE", "missing"),
+        )
+        generatedConfigDefaults
+            .filterKeys { it != generatedConfigBackendKey }
+            .forEach { (key, value) ->
+                assertEquals(value, RuntimeConfigText.read(template, key, "missing"))
+            }
+        generatedLauncherNormalEnv.forEach { (key, value) ->
+            assertEquals(value, RuntimeConfigText.read(template, key, "missing"))
+        }
+    }
+
+    @Test
+    fun booleanValuesUseOneConsistentEncoding() {
+        assertEquals(true, RuntimeConfigText.isEnabled("1"))
+        assertEquals(true, RuntimeConfigText.isEnabled("true"))
+        assertEquals(false, RuntimeConfigText.isEnabled("0"))
+        assertEquals("1", RuntimeConfigText.encodeEnabled(true))
+        assertEquals("0", RuntimeConfigText.encodeEnabled(false))
+    }
+
+    @Test
+    fun rejectsControlCharactersInRuntimeValues() {
+        assertEquals(true, RuntimeConfigText.isSafeValue("libMobileGL.so"))
+        assertEquals(false, RuntimeConfigText.isSafeValue("value\nINJECTED=1"))
+        assertEquals(false, RuntimeConfigText.isSafeValue("value\u0000suffix"))
+    }
+
+    @Test
     fun rejectsInvalidKeysAndMultilineValues() {
         assertThrows(IllegalArgumentException::class.java) {
             RuntimeConfigText.set("", "bad-key", "1")

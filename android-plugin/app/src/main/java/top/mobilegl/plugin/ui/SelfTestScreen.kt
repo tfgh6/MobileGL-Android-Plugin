@@ -56,6 +56,7 @@ import top.mobilegl.plugin.selftest.SelfTestResult
 internal fun SelfTestScreen(
     repository: SelfTestRepository,
     config: PluginConfig,
+    onResult: (SelfTestResult) -> Unit,
 ) {
     val palette = LocalColorOsPalette.current
     val context = LocalContext.current
@@ -129,7 +130,7 @@ internal fun SelfTestScreen(
                                         result = repository.run(
                                             config,
                                             config.selfTestLibraryPath ?: config.activeRendererLibPath,
-                                        )
+                                        ).also(onResult)
                                         running = false
                                     }
                                 }
@@ -211,7 +212,7 @@ internal fun SelfTestScreen(
         }
 
         item {
-            SelfTestSummary(report)
+            SelfTestSummary(report, config.backend)
         }
 
         items(
@@ -239,21 +240,25 @@ internal fun SelfTestScreen(
 }
 
 @Composable
-private fun SelfTestSummary(report: SelfTestResult) {
+private fun SelfTestSummary(report: SelfTestResult, activeBackend: String) {
     val palette = LocalColorOsPalette.current
-    val checks = report.backends.flatMap { it.checks }
+    val activeReports = report.backends
+        .filter { backendMatches(it.backend, activeBackend) }
+        .ifEmpty { report.backends }
+    val checks = activeReports.flatMap { it.checks }
     val fails = checks.count { it.status.equals("FAIL", true) }
     val warns = checks.count { it.status.equals("WARN", true) }
     val passes = checks.count { it.status.equals("PASS", true) }
-    val bugs = report.backends.sumOf { it.knownDriverBugs.size }
-    val verdicts = report.backends.map { it.verdict.uppercase() }
+    val bugs = activeReports.sumOf { it.knownDriverBugs.size }
+    val verdicts = activeReports.map { it.verdict.uppercase() }
     val overall = when {
+        activeReports.any { !it.available } -> "当前后端不可用"
         verdicts.any { it == "UNSUPPORTED" } || fails > 0 -> "存在失败项"
         verdicts.any { it == "DEGRADED" } || warns > 0 -> "可用，部分降级"
         else -> "可用"
     }
     val color = when (overall) {
-        "存在失败项" -> palette.danger
+        "当前后端不可用", "存在失败项" -> palette.danger
         "可用，部分降级" -> palette.warning
         else -> palette.success
     }
@@ -301,6 +306,17 @@ private fun SelfTestSummary(report: SelfTestResult) {
                 color = palette.inkSecondary,
             )
         }
+    }
+}
+
+private fun backendMatches(name: String, backend: String): Boolean {
+    val lowerName = name.lowercase()
+    return when (backend) {
+        "DirectVulkan" ->
+            lowerName.contains("vulkan") || lowerName.contains("magma")
+        "DirectGLES" ->
+            lowerName.contains("gles") || lowerName.contains("espryt")
+        else -> name.equals(backend, ignoreCase = true)
     }
 }
 

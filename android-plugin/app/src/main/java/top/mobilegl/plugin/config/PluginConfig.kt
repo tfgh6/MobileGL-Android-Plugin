@@ -11,22 +11,19 @@ import org.json.JSONObject
  * ConfigLoader can read from shared storage (see RuntimeConfigWriter).
  */
 data class PluginConfig(
-    val backend: String = "DirectVulkan",
+    val backend: String = generatedConfigDefaults.getValue(generatedConfigBackendKey),
     val sfpewEnabled: Boolean = false,
-    val autoSelfTest: Boolean = false,
     val selfTestLibraryPath: String? = null,
     val activeRendererLibPath: String? = null,
     val activeRendererVersion: String? = null,
     val activeRendererCommit: String? = null,
-    val env: Map<String, String> = defaultEnv("DirectVulkan"),
-    val theme: String = "dark",
+    val env: Map<String, String> = defaultEnv(backend),
 ) {
     fun toJson(): JSONObject {
         val root = JSONObject()
         root.put("schemaVersion", SCHEMA_VERSION)
         root.put("backend", backend)
         root.put("sfpewEnabled", sfpewEnabled)
-        root.put("autoSelfTest", autoSelfTest)
         root.put("selfTestLibraryPath", selfTestLibraryPath ?: JSONObject.NULL)
         root.put("activeRendererLibPath", activeRendererLibPath ?: JSONObject.NULL)
         root.put("activeRendererVersion", activeRendererVersion ?: JSONObject.NULL)
@@ -34,21 +31,22 @@ data class PluginConfig(
         val envJson = JSONObject()
         env.forEach { (key, value) -> envJson.put(key, value) }
         root.put("env", envJson)
-        root.put("theme", theme)
         return root
     }
 
     companion object {
         const val SCHEMA_VERSION = 1
 
-        fun defaultEnv(backend: String): Map<String, String> = linkedMapOf(
-            "MOBILEGL_BACKEND_TYPE" to backend,
-            "LIBGL_ES" to "3",
-            "POJAV_RENDERER" to "opengles3",
-        )
+        fun defaultEnv(backend: String): Map<String, String> = linkedMapOf<String, String>().apply {
+            put(generatedConfigBackendKey, backend)
+            putAll(generatedLauncherNormalEnv)
+        }
 
-        fun fromJson(root: JSONObject): PluginConfig {
-            val backend = root.optString("backend", "DirectVulkan")
+        fun fromJson(
+            root: JSONObject,
+            defaultBackend: String = generatedConfigDefaults.getValue(generatedConfigBackendKey),
+        ): PluginConfig {
+            val backend = root.optString("backend", defaultBackend).ifBlank { defaultBackend }
             val envJson = root.optJSONObject("env")
             val env = LinkedHashMap<String, String>()
             if (envJson != null) {
@@ -64,13 +62,11 @@ data class PluginConfig(
             return PluginConfig(
                 backend = backend,
                 sfpewEnabled = root.optBoolean("sfpewEnabled", false),
-                autoSelfTest = root.optBoolean("autoSelfTest", false),
                 selfTestLibraryPath = if (root.isNull("selfTestLibraryPath")) null else root.optString("selfTestLibraryPath").ifEmpty { null },
                 activeRendererLibPath = if (root.isNull("activeRendererLibPath")) null else root.optString("activeRendererLibPath").ifEmpty { null },
                 activeRendererVersion = if (root.isNull("activeRendererVersion")) null else root.optString("activeRendererVersion").ifEmpty { null },
                 activeRendererCommit = if (root.isNull("activeRendererCommit")) null else root.optString("activeRendererCommit").ifEmpty { null },
-                env = env,
-                theme = root.optString("theme", "dark"),
+                env = env.ifEmpty { defaultEnv(backend) },
             )
         }
     }

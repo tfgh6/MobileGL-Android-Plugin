@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 package top.mobilegl.plugin.ui
 
-import android.content.Intent
-import android.net.Uri
-import android.provider.Settings
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
@@ -22,8 +19,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import top.mobilegl.plugin.BuildConfig
 import top.mobilegl.plugin.config.PluginConfig
+import top.mobilegl.plugin.config.generatedConfigDefaults
+import top.mobilegl.plugin.config.RuntimeConfigText
 import top.mobilegl.plugin.config.RuntimeConfigWriter
 import top.mobilegl.plugin.driver.ExternalLibrary
+import top.mobilegl.plugin.storage.AllFilesAccess
 
 @Composable
 internal fun SettingsTab(
@@ -38,10 +38,14 @@ internal fun SettingsTab(
     val context = LocalContext.current
     var backend by remember(config.backend) { mutableStateOf(config.backend) }
     var sfpewBackend by remember(config.env["SFPEW_EGL"]) {
-        mutableStateOf(config.env["SFPEW_EGL"] ?: "libMobileGL.so")
+        mutableStateOf(
+            config.env["SFPEW_EGL"]
+                ?: generatedConfigDefaults.getValue("SFPEW_EGL"),
+        )
     }
 
-    fun env(key: String, fallback: String = "0"): String = config.env[key] ?: fallback
+    fun env(key: String): String =
+        config.env[key] ?: generatedConfigDefaults[key] ?: "0"
     fun setEnv(key: String, value: String) {
         val updated = LinkedHashMap(config.env)
         updated[key] = value
@@ -102,9 +106,14 @@ internal fun SettingsTab(
                     KernelSuSwitchItem(
                         title = "使用 ANGLE",
                         summary = "Espryt 后端用 ANGLE 作为 GLES 实现",
-                        checked = isOn(env("MOBILEGL_ESPRYT_USE_ANGLE")),
+                        checked = RuntimeConfigText.isEnabled(
+                            env("MOBILEGL_ESPRYT_USE_ANGLE"),
+                        ),
                         onCheckedChange = {
-                            setEnv("MOBILEGL_ESPRYT_USE_ANGLE", onOff(it))
+                            setEnv(
+                                "MOBILEGL_ESPRYT_USE_ANGLE",
+                                RuntimeConfigText.encodeEnabled(it),
+                            )
                         },
                     )
                 }
@@ -166,14 +175,14 @@ internal fun SettingsTab(
                 add {
                     KernelSuInfoItem(
                         label = "运行时配置",
-                        value = if (runtime.sharedWritten) {
-                            "已写入共享路径"
-                        } else {
-                            "仅私有副本（共享路径不可写）"
+                        value = when {
+                            runtime.pending -> "正在检查共享路径"
+                            runtime.sharedWritten -> "已写入共享路径"
+                            else -> "仅私有副本（共享路径不可写）"
                         },
                     )
                 }
-                if (!hasAllFilesAccess()) {
+                if (!AllFilesAccess.isGranted(context)) {
                     add {
                         KernelSuListItem(
                             title = "授予“所有文件访问权限”",
@@ -182,19 +191,7 @@ internal fun SettingsTab(
                             badgeBackground = palette.warmSoft,
                             badgeForeground = palette.warm,
                             onClick = {
-                                val packageUri = Uri.parse("package:" + context.packageName)
-                                runCatching {
-                                    context.startActivity(
-                                        Intent(
-                                            Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                                            packageUri,
-                                        ),
-                                    )
-                                }.onFailure {
-                                    context.startActivity(
-                                        Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION),
-                                    )
-                                }
+                                AllFilesAccess.openSettings(context)
                             },
                         )
                     }
@@ -224,7 +221,3 @@ internal fun SettingsTab(
         Spacer(Modifier.height(28.dp))
     }
 }
-
-private fun isOn(value: String): Boolean = value == "1" || value.equals("true", true)
-
-private fun onOff(value: Boolean): String = if (value) "1" else "0"

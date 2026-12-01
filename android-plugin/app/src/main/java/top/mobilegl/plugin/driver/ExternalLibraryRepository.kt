@@ -3,6 +3,7 @@ package top.mobilegl.plugin.driver
 
 import android.content.Context
 import android.net.Uri
+import android.os.Environment
 import android.provider.OpenableColumns
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -40,12 +41,15 @@ data class ExternalLibrary(
 ) {
     fun isRenderer(): Boolean = kind == ExternalLibraryKind.RENDERER
     fun isSfpew(): Boolean = kind == ExternalLibraryKind.SFPEW
-    fun loadPath(): String = sharedFile?.absolutePath ?: file.absolutePath
+    fun gameLoadPath(): String? = sharedFile?.takeIf { it.isFile }?.absolutePath
+    fun canBeActivated(): Boolean = isRenderer() && gameLoadPath() != null
+    fun matchesRuntimePath(path: String?): Boolean =
+        path != null && (gameLoadPath() == path || file.absolutePath == path)
 }
 
 class ExternalLibraryRepository(private val context: Context) {
     private val root = File(context.filesDir, "libraries")
-    private val sharedRoot = File("/sdcard/MobileGL/libs")
+    private val sharedRoot = File(Environment.getExternalStorageDirectory(), "MobileGL/libs")
 
     fun sharedDir(): File = sharedRoot
 
@@ -78,6 +82,16 @@ class ExternalLibraryRepository(private val context: Context) {
     suspend fun import(uri: Uri): Result<ExternalLibrary> = withContext(Dispatchers.IO) {
         runCatching { importBlocking(uri) }
     }
+
+    /**
+     * Ensures the launcher process can access this library through shared storage.
+     * App-private copies are useful for self-testing, but cannot be opened by the
+     * launcher UID when the renderer proxy runs inside the game process.
+     */
+    suspend fun prepareForActivation(library: ExternalLibrary): Result<ExternalLibrary> =
+        withContext(Dispatchers.IO) {
+            runCatching { prepareForActivationBlocking(library) }
+        }
 
     private fun importBlocking(uri: Uri): ExternalLibrary {
         root.mkdirs()
@@ -157,6 +171,52 @@ class ExternalLibraryRepository(private val context: Context) {
             }
         }
         return library.file.delete()
+    }
+
+    private fun prepareForActivationBlocking(library: ExternalLibrary): ExternalLibrary {
+        if (!library.isRenderer()) error("只能启用 MobileGL 渲染器")
+        val source = library.file
+        if (!source.isFile) error("外部库文件已不存在")
+
+        val canonicalRoot = root.canonicalPath + File.separator
+        if (!source.canonicalPath.startsWith(canonicalRoot)) {
+            error("外部库文件不在受管目录中")
+        }
+        if (!sharedRoot.mkdirs() && !sharedRoot.isDirectory) {
+            error("无法创建共享库目录：${sharedRoot.absolutePath}")
+        }
+
+        val target = File(sharedRoot, source.name)
+        val existingMatches =
+            target.isFile &&
+                target.length() == library.size &&
+                sha256(target).equals(library.sha256, ignoreCase = true)
+        if (existingMatches) {
+            return library.copy(sharedFile = target)
+        }
+
+        val temp = File(sharedRoot, ".${target.name}.${System.nanoTime()}.tmp")
+        try {
+            source.copyTo(temp, overwrite = true)
+            if (temp.length() != source.length()) {
+                error("共享副本大小校验失败")
+            }
+            if (!sha256(temp).equals(library.sha256, ignoreCase = true)) {
+                error("共享副本 SHA-256 校验失败")
+            }
+            if (!temp.renameTo(target)) {
+                target.delete()
+                if (!temp.renameTo(target)) {
+                    temp.copyTo(target, overwrite = true)
+                }
+            }
+            if (!target.isFile || target.length() != library.size) {
+                error("共享副本写入不完整")
+            }
+            return library.copy(sharedFile = target)
+        } finally {
+            temp.delete()
+        }
     }
 
     private fun readMetadata(file: File): ExternalLibrary? = runCatching {

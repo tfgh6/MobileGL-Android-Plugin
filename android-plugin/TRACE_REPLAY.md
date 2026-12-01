@@ -5,6 +5,10 @@ The Android plugin app has two flavor dimensions:
 - `backend`: `espryt` uses `DirectGLES`, `magma` uses `DirectVulkan`.
 - `profile`: `plugin` keeps the original FCL plugin APK behavior, `trace` adds the standalone trace runner Activity.
 
+The `trace` profile is available only for source builds that provide
+`3rdparty/apitrace`. Prebuilt-only plugin builds no longer produce a trace APK that is
+missing `libtrace_replay_runner.so` at runtime.
+
 Useful debug builds:
 
 ```sh

@@ -2,11 +2,6 @@
 package top.mobilegl.plugin.ui
 
 import android.content.Context
-import android.content.Intent
-import android.net.Uri
-import android.os.Build
-import android.os.Environment
-import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
@@ -50,11 +45,14 @@ import kotlinx.coroutines.withContext
 import top.mobilegl.plugin.config.ConfigStore
 import top.mobilegl.plugin.config.PluginConfig
 import top.mobilegl.plugin.config.RuntimeConfigWriter
+import top.mobilegl.plugin.driver.ExternalLibrary
 import top.mobilegl.plugin.driver.ExternalLibraryRepository
-import top.mobilegl.plugin.selftest.GlInfoProbe
 import top.mobilegl.plugin.selftest.SelfTestRepository
 import top.mobilegl.plugin.selftest.SelfTestResult
 import top.mobilegl.plugin.selftest.extractMobileGlBuildInfo
+import top.mobilegl.plugin.storage.AllFilesAccess
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 private const val SUB_PAGE_TOP_SPACE = 82
 private const val TAB_PAGE_BOTTOM_SPACE = 102
@@ -75,6 +73,7 @@ private fun MobileGlAppShell() {
     val selfTestRepository = remember { SelfTestRepository(context) }
     val runtimeWriter = remember { RuntimeConfigWriter(context) }
     val scope = rememberCoroutineScope()
+    val persistenceMutex = remember { Mutex() }
     val saveableStateHolder = rememberSaveableStateHolder()
     val palette = LocalColorOsPalette.current
     val sheetShape = RoundedCornerShape(
@@ -85,17 +84,16 @@ private fun MobileGlAppShell() {
     )
 
     var config by remember { mutableStateOf(store.load()) }
-    var externalLibraries by remember { mutableStateOf(externalRepository.list()) }
-    var runtimeStatus by remember { mutableStateOf(runtimeWriter.write(config)) }
+    var externalLibraries by remember { mutableStateOf<List<ExternalLibrary>>(emptyList()) }
+    var runtimeStatus by remember { mutableStateOf(runtimeWriter.pendingStatus()) }
     val pagerState = rememberPagerState(pageCount = { MainTabs.size })
     var subDestination by remember { mutableStateOf<PluginDestination?>(null) }
     var lastSubDestination by remember { mutableStateOf<PluginDestination?>(null) }
     var configExitRequested by remember { mutableStateOf(false) }
     var configDirty by remember { mutableStateOf(false) }
     var lastTabIndex by remember { mutableIntStateOf(0) }
-    var report by remember { mutableStateOf<SelfTestResult?>(selfTestRepository.cached()) }
-    var probing by remember { mutableStateOf(report == null) }
-    var glInfo by remember { mutableStateOf<GlInfoProbe.Info?>(null) }
+    var report by remember { mutableStateOf<SelfTestResult?>(null) }
+    var probing by remember { mutableStateOf(true) }
 
     LaunchedEffect(pagerState.settledPage) {
         lastTabIndex = pagerState.settledPage
@@ -111,49 +109,74 @@ private fun MobileGlAppShell() {
         config = updated
         top.mobilegl.plugin.NativeEnv.apply(updated)
         scope.launch {
-            val status = withContext(Dispatchers.IO) {
-                store.save(updated)
-                if (syncRuntimeFile) runtimeWriter.write(updated) else null
+            persistenceMutex.withLock {
+                val snapshot = config
+                val status = withContext(Dispatchers.IO) {
+                    store.save(snapshot)
+                    if (syncRuntimeFile) runtimeWriter.write(snapshot) else null
+                }
+                if (status != null) runtimeStatus = status
             }
-            if (status != null) runtimeStatus = status
+        }
+    }
+
+    fun recordSelfTestResult(result: SelfTestResult, testedPath: String?) {
+        val currentPath = config.selfTestLibraryPath ?: config.activeRendererLibPath
+        if (currentPath == testedPath) {
+            report = result
+        }
+        if (testedPath == null) return
+
+        val build = extractMobileGlBuildInfo(result)
+        scope.launch {
+            val library = withContext(Dispatchers.IO) {
+                externalRepository.list().firstOrNull { it.matchesRuntimePath(testedPath) }
+            } ?: return@launch
+            val updatedLibrary = withContext(Dispatchers.IO) {
+                externalRepository.updateBuildInfo(library, build.version, build.commit)
+            }
+
+            val latest = config
+            val latestPath = latest.selfTestLibraryPath ?: latest.activeRendererLibPath
+            if (latestPath == testedPath) {
+                val enriched = latest.copy(
+                    activeRendererVersion = build.version ?: updatedLibrary.version,
+                    activeRendererCommit = build.commit ?: updatedLibrary.commit,
+                )
+                if (enriched != latest) {
+                    persist(enriched, syncRuntimeFile = false)
+                }
+            }
+            externalLibraries = withContext(Dispatchers.IO) {
+                externalRepository.list()
+            }
         }
     }
 
     LaunchedEffect(Unit) {
-        glInfo = withContext(Dispatchers.IO) { GlInfoProbe.query() }
-        var activeReport = report
-        if (report == null) {
-            probing = true
-            activeReport = selfTestRepository.run(
-                config,
-                config.selfTestLibraryPath ?: config.activeRendererLibPath,
-            )
-            report = activeReport
-            probing = false
+        persistenceMutex.withLock {
+            externalLibraries = withContext(Dispatchers.IO) {
+                externalRepository.list()
+            }
+            runtimeStatus = withContext(Dispatchers.IO) {
+                runtimeWriter.write(config)
+            }
         }
-        val activePath = config.activeRendererLibPath
-        if (activePath != null && activeReport != null) {
-            val build = extractMobileGlBuildInfo(activeReport)
-            val library = withContext(Dispatchers.IO) {
-                externalRepository.list().firstOrNull { it.loadPath() == activePath }
-            }
-            if (library != null) {
-                val updatedLibrary = withContext(Dispatchers.IO) {
-                    externalRepository.updateBuildInfo(
-                        library,
-                        build.version,
-                        build.commit,
-                    )
-                }
-                val enriched = config.copy(
-                    activeRendererVersion = build.version ?: updatedLibrary.version,
-                    activeRendererCommit = build.commit ?: updatedLibrary.commit,
-                )
-                if (enriched != config) persist(enriched)
-                externalLibraries = withContext(Dispatchers.IO) {
-                    externalRepository.list()
-                }
-            }
+        val cachedReport = withContext(Dispatchers.IO) {
+            selfTestRepository.cached()
+        }
+        report = cachedReport
+        val testedPath = config.selfTestLibraryPath ?: config.activeRendererLibPath
+        if (cachedReport == null) {
+            val activeReport = selfTestRepository.run(
+                config,
+                testedPath,
+            )
+            recordSelfTestResult(activeReport, testedPath)
+            probing = false
+        } else {
+            recordSelfTestResult(cachedReport, testedPath)
+            probing = false
         }
     }
 
@@ -162,7 +185,7 @@ private fun MobileGlAppShell() {
     }
     var showPermissionDialog by remember {
         mutableStateOf(
-            !hasAllFilesAccess() &&
+            !AllFilesAccess.isGranted(context) &&
                 !preferences.getBoolean("permission_prompted", false),
         )
     }
@@ -182,7 +205,8 @@ private fun MobileGlAppShell() {
             text = {
                 Text(
                     text = "MobileGL 需要“所有文件访问权限”来写入 " +
-                        "/sdcard/MobileGL/runtime.conf，启动器和游戏进程才能读取配置。授权后应用会自动重启。",
+                        runtimeStatus.sharedPath +
+                        "，启动器和游戏进程才能读取配置。授权后应用会自动重启。",
                     color = palette.inkSecondary,
                 )
             },
@@ -195,19 +219,7 @@ private fun MobileGlAppShell() {
                             .putBoolean("awaiting_restart", true)
                             .apply()
                         showPermissionDialog = false
-                        val packageUri = Uri.parse("package:" + context.packageName)
-                        runCatching {
-                            context.startActivity(
-                                Intent(
-                                    Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                                    packageUri,
-                                ),
-                            )
-                        }.onFailure {
-                            context.startActivity(
-                                Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION),
-                            )
-                        }
+                        AllFilesAccess.openSettings(context)
                     },
                 )
             },
@@ -314,7 +326,6 @@ private fun MobileGlAppShell() {
                                 onOpenDeviceDetails = {
                                     openSubPage(PluginDestination.DeviceDetails, sourceTab = 0)
                                 },
-                                glInfo = glInfo,
                             )
 
                             PluginDestination.Settings -> SettingsTab(
@@ -418,9 +429,12 @@ private fun MobileGlAppShell() {
                                                 }
                                             }
                                         },
-                                        onActivateLibrary = { library ->
+                                        onActivateLibrary = activation@{ library ->
+                                            if (library != null && library.gameLoadPath() == null) {
+                                                return@activation
+                                            }
                                             val updated = config.copy(
-                                                activeRendererLibPath = library?.loadPath(),
+                                                activeRendererLibPath = library?.gameLoadPath(),
                                                 selfTestLibraryPath = library?.file?.absolutePath,
                                                 activeRendererVersion = library?.version,
                                                 activeRendererCommit = library?.commit,
@@ -433,24 +447,10 @@ private fun MobileGlAppShell() {
                                                         updated,
                                                         library.file.absolutePath,
                                                     )
-                                                    report = newReport
-                                                    val build = extractMobileGlBuildInfo(newReport)
-                                                    val version = build.version ?: library.version
-                                                    val commit = build.commit ?: library.commit
-                                                    val refreshed = updated.copy(
-                                                        activeRendererVersion = version,
-                                                        activeRendererCommit = commit,
+                                                    recordSelfTestResult(
+                                                        newReport,
+                                                        library.file.absolutePath,
                                                     )
-                                                    if (refreshed != updated) persist(refreshed)
-                                                    withContext(Dispatchers.IO) {
-                                                        externalRepository.updateBuildInfo(
-                                                            library,
-                                                            version,
-                                                            commit,
-                                                        )
-                                                        externalLibraries =
-                                                            externalRepository.list()
-                                                    }
                                                     probing = false
                                                 }
                                             }
@@ -476,6 +476,13 @@ private fun MobileGlAppShell() {
                                     PluginDestination.SelfTest -> SelfTestScreen(
                                         repository = selfTestRepository,
                                         config = config,
+                                        onResult = { result ->
+                                            recordSelfTestResult(
+                                                result,
+                                                config.selfTestLibraryPath
+                                                    ?: config.activeRendererLibPath,
+                                            )
+                                        },
                                     )
 
                                     PluginDestination.DeviceDetails -> DeviceDetailsScreen(
@@ -483,7 +490,6 @@ private fun MobileGlAppShell() {
                                         report = report,
                                         probing = probing,
                                         externalCount = externalLibraries.size,
-                                        glInfo = glInfo,
                                     )
 
                                     else -> Unit
@@ -510,10 +516,3 @@ private fun MobileGlAppShell() {
         }
     }
 }
-
-internal fun hasAllFilesAccess(): Boolean =
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-        Environment.isExternalStorageManager()
-    } else {
-        true
-    }

@@ -3,9 +3,6 @@ package top.mobilegl.plugin.ui
 
 import android.app.ActivityManager
 import android.content.Context
-import android.content.Intent
-import android.net.Uri
-import android.provider.Settings
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -52,8 +49,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import top.mobilegl.plugin.BuildConfig
 import top.mobilegl.plugin.config.PluginConfig
-import top.mobilegl.plugin.selftest.GlInfoProbe
 import top.mobilegl.plugin.selftest.SelfTestResult
+import top.mobilegl.plugin.storage.AllFilesAccess
 import java.util.Locale
 
 internal data class DeviceInfo(
@@ -61,14 +58,22 @@ internal data class DeviceInfo(
     val gles: String,
     val vulkan: String,
     val memory: String,
-    val coreVersion: String,
+    val coreVersion: String?,
     val coreCommit: String?,
+    val glesRenderer: String?,
+    val vulkanRenderer: String?,
+    val glesVerdict: String?,
+    val vulkanVerdict: String?,
+)
+
+internal data class DriverVersions(
+    val gles: String?,
+    val vulkan: String?,
 )
 
 internal fun deviceInfo(
     context: Context,
     report: SelfTestResult?,
-    glInfo: GlInfoProbe.Info?,
     config: PluginConfig,
 ): DeviceInfo {
     val glesReport = report?.backends?.firstOrNull { it.backend.contains("gles", true) }
@@ -77,30 +82,112 @@ internal fun deviceInfo(
     val vulkanRenderer = vulkanReport?.renderer.orEmpty()
 
     val gpu = vulkanRenderer.substringBefore(" (").trim().ifEmpty {
-        glesRenderer.substringBefore(" (").trim().ifEmpty {
-            glInfo?.renderer.orEmpty().ifBlank { "未知 GPU" }
-        }
+        glesRenderer.substringBefore(" (").trim().ifEmpty { "未检测到" }
     }
-    val gles = glesRenderer.ifBlank { glInfo?.version.orEmpty().ifBlank { "未检测到" } }
+    val versions = detectedDriverVersions(report)
+    val gles = versions.gles ?: "未检测到"
     val vulkan = when {
         vulkanReport == null -> "未检测到"
         !vulkanReport.available -> "不可用"
-        vulkanRenderer.isBlank() -> "Vulkan"
-        else -> vulkanRenderer
+        else -> versions.vulkan ?: "未检测到"
     }
     val versionDetail = (vulkanReport?.checks.orEmpty() + glesReport?.checks.orEmpty())
         .firstOrNull { it.name.contains("reported GL_VERSION", true) }?.detail.orEmpty()
     val core = Regex("MobileGL\\s+([0-9][^,\\s]*)").find(versionDetail)?.groupValues?.getOrNull(1)
-    val coreVersion = config.activeRendererVersion
-        ?: core?.removePrefix("v")?.ifBlank { null }
-        ?: BuildConfig.VERSION_NAME
-    val coreCommit = config.activeRendererCommit
-        ?: Regex("GIT@([0-9a-fA-F]+)").find(versionDetail)?.groupValues?.getOrNull(1)
+    val coreVersion =
+        core?.removePrefix("v")?.ifBlank { null } ?: config.activeRendererVersion
+    val coreCommit =
+        Regex("GIT@([0-9a-fA-F]+)").find(versionDetail)?.groupValues?.getOrNull(1)
+            ?: config.activeRendererCommit
     val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
     val mi = ActivityManager.MemoryInfo()
     am.getMemoryInfo(mi)
     val memory = String.format(Locale.US, "%.1f GB", mi.totalMem / 1024.0 / 1024.0 / 1024.0)
-    return DeviceInfo(gpu, gles, vulkan, memory, coreVersion, coreCommit)
+    return DeviceInfo(
+        gpu = gpu,
+        gles = gles,
+        vulkan = vulkan,
+        memory = memory,
+        coreVersion = coreVersion,
+        coreCommit = coreCommit,
+        glesRenderer = glesRenderer.takeIf { it.isNotBlank() },
+        vulkanRenderer = vulkanRenderer.takeIf { it.isNotBlank() },
+        glesVerdict = glesReport?.verdict?.takeIf { it.isNotBlank() },
+        vulkanVerdict = vulkanReport?.verdict?.takeIf { it.isNotBlank() },
+    )
+}
+
+private const val VERSION_NUMBER_PATTERN = """\d+\.\d+(?:\.\d+)*"""
+private val esVersionRegex =
+    Regex("""(?i)OpenGL\s+ES\s+v?($VERSION_NUMBER_PATTERN)""")
+private val apiVersionRegex =
+    Regex("""(?i)(?:api\s*version|apiversion)\s*[:=]?\s*($VERSION_NUMBER_PATTERN)""")
+private val leadingVersionRegex =
+    Regex("""^\s*($VERSION_NUMBER_PATTERN)(?=$|[\s,;:])""")
+private val anyVersionRegex =
+    Regex("""(?<![\d.])($VERSION_NUMBER_PATTERN)(?![\d.])""")
+
+private fun parseGlesVersion(text: String): String? =
+    esVersionRegex.find(text)?.groupValues?.getOrNull(1)
+        ?: leadingVersionRegex.find(text)?.groupValues?.getOrNull(1)
+        ?: anyVersionRegex.find(text)?.groupValues?.getOrNull(1)
+
+private fun parseVulkanVersion(text: String): String? =
+    apiVersionRegex.find(text)?.groupValues?.getOrNull(1)
+        ?: leadingVersionRegex.find(text)?.groupValues?.getOrNull(1)
+        ?: anyVersionRegex.find(text)?.groupValues?.getOrNull(1)
+
+private fun glesCheckPriority(name: String): Int = when {
+    name.contains("OpenGL ES version", ignoreCase = true) -> 0
+    name.contains("Backend driver reported GL_VERSION", ignoreCase = true) -> 1
+    name.contains("reported GL_VERSION", ignoreCase = true) -> 2
+    name.contains("GL_VERSION", ignoreCase = true) -> 3
+    else -> 4
+}
+
+private fun vulkanCheckPriority(name: String): Int = when {
+    name.contains("Vulkan instance API", ignoreCase = true) -> 0
+    name.contains("API version", ignoreCase = true) -> 1
+    name.contains("Vulkan API", ignoreCase = true) -> 2
+    name.contains("Vulkan instance", ignoreCase = true) -> 3
+    else -> 4
+}
+
+internal fun detectedDriverVersions(report: SelfTestResult?): DriverVersions {
+    val glesReport = report?.backends?.firstOrNull {
+        it.backend.contains("gles", ignoreCase = true) ||
+            it.backend.contains("espryt", ignoreCase = true)
+    }
+    val vulkanReport = report?.backends?.firstOrNull {
+        it.backend.contains("vulkan", ignoreCase = true) ||
+            it.backend.contains("magma", ignoreCase = true)
+    }
+
+    val glesVersion = glesReport?.renderer
+        ?.let(::parseGlesVersion)
+        ?: glesReport?.checks.orEmpty()
+        .asSequence()
+        .filter {
+            it.name.contains("OpenGL ES", ignoreCase = true) ||
+                it.name.contains("GL_VERSION", ignoreCase = true)
+        }
+        .sortedBy { glesCheckPriority(it.name) }
+        .mapNotNull { parseGlesVersion(it.detail) }
+        .firstOrNull()
+
+    val vulkanVersion = vulkanReport?.renderer
+        ?.let(::parseVulkanVersion)
+        ?: vulkanReport?.checks.orEmpty()
+        .asSequence()
+        .filter {
+            it.name.contains("Vulkan", ignoreCase = true) ||
+                it.name.contains("API version", ignoreCase = true)
+        }
+        .sortedBy { vulkanCheckPriority(it.name) }
+        .mapNotNull { parseVulkanVersion(it.detail) }
+        .firstOrNull()
+
+    return DriverVersions(glesVersion, vulkanVersion)
 }
 
 @Composable
@@ -111,14 +198,13 @@ internal fun HomeTab(
     externalCount: Int,
     onOpenSettings: () -> Unit,
     onOpenDeviceDetails: () -> Unit,
-    glInfo: GlInfoProbe.Info?,
 ) {
     val palette = LocalColorOsPalette.current
     val context = LocalContext.current
-    val info = remember(report, glInfo, config.activeRendererVersion, config.activeRendererCommit) {
-        deviceInfo(context, report, glInfo, config)
+    val info = remember(report, config.activeRendererVersion, config.activeRendererCommit) {
+        deviceInfo(context, report, config)
     }
-    val authorized = hasAllFilesAccess()
+    val authorized = AllFilesAccess.isGranted(context)
     val sfpewActive = config.sfpewEnabled && BuildConfig.SFPEW_BUNDLED
     val summary = when (config.backend) {
         "DirectVulkan" -> if (sfpewActive) "MobileGL Magma · SFPEW" else "MobileGL Magma"
@@ -171,7 +257,10 @@ internal fun HomeTab(
                         )
                     }
                     Text(
-                        text = "v" + info.coreVersion + (info.coreCommit?.let { " · " + it } ?: ""),
+                        text = info.coreVersion?.let { coreVersion ->
+                            "v" + coreVersion +
+                                (info.coreCommit?.let { " · " + it } ?: "")
+                        } ?: "核心版本未检测到",
                         color = palette.inkSecondary,
                         style = MaterialTheme.typography.labelMedium,
                     )
@@ -186,14 +275,7 @@ internal fun HomeTab(
 
         Spacer(Modifier.height(20.dp))
         StaggeredReveal(index = 1) {
-            PermissionPill(authorized) {
-                val packageUri = Uri.parse("package:" + context.packageName)
-                runCatching {
-                    context.startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, packageUri))
-                }.onFailure {
-                    context.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
-                }
-            }
+            PermissionPill(authorized) { AllFilesAccess.openSettings(context) }
         }
 
         Spacer(Modifier.height(14.dp))

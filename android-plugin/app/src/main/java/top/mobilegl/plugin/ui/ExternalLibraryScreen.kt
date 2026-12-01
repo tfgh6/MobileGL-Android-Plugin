@@ -54,6 +54,7 @@ internal fun ExternalLibraryScreen(
     var importedCount by remember { mutableIntStateOf(0) }
     var importTotal by remember { mutableIntStateOf(0) }
     var pendingDeleteLibrary by remember { mutableStateOf<ExternalLibrary?>(null) }
+    var preparingSha256 by remember { mutableStateOf<String?>(null) }
 
     val libraryImporter = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments(),
@@ -218,19 +219,36 @@ internal fun ExternalLibraryScreen(
                 items = externalLibraries,
                 key = { it.sha256 },
             ) { library ->
+                val selected = library.gameLoadPath() == config.activeRendererLibPath
                 ExternalLibraryCard(
                     library = library,
-                    selected = library.loadPath() == config.activeRendererLibPath,
+                    selected = selected,
+                    preparing = preparingSha256 == library.sha256,
                     reportedVersion = config.activeRendererVersion,
                     reportedCommit = config.activeRendererCommit,
                     onActivate = {
-                        onActivateLibrary(
-                            if (library.loadPath() == config.activeRendererLibPath) {
-                                null
-                            } else {
-                                library
-                            },
-                        )
+                        if (selected) {
+                            onActivateLibrary(null)
+                        } else if (!importing && preparingSha256 == null) {
+                            scope.launch {
+                                preparingSha256 = library.sha256
+                                try {
+                                    externalRepository.prepareForActivation(library).fold(
+                                        onSuccess = { prepared ->
+                                            message = "共享副本已校验，正在启用 ${prepared.name}"
+                                            onRefresh()
+                                            onActivateLibrary(prepared)
+                                        },
+                                        onFailure = { failure ->
+                                            message = "无法启用 ${library.name}：" +
+                                                (failure.message ?: failure.toString())
+                                        },
+                                    )
+                                } finally {
+                                    preparingSha256 = null
+                                }
+                            }
+                        }
                     },
                     onDelete = { pendingDeleteLibrary = library },
                 )
@@ -261,7 +279,7 @@ internal fun ExternalLibraryScreen(
                     text = "删除",
                     filled = true,
                     onClick = {
-                        if (library.loadPath() == config.activeRendererLibPath) {
+                        if (library.gameLoadPath() == config.activeRendererLibPath) {
                             onActivateLibrary(null)
                         }
                         message = if (externalRepository.delete(library)) {
@@ -289,6 +307,7 @@ internal fun ExternalLibraryScreen(
 private fun ExternalLibraryCard(
     library: ExternalLibrary,
     selected: Boolean,
+    preparing: Boolean,
     reportedVersion: String?,
     reportedCommit: String?,
     onActivate: () -> Unit,
@@ -338,6 +357,10 @@ private fun ExternalLibraryCard(
             ColorOsInfoRow("文件大小", formatFileSize(library.size))
             ColorOsInfoRow("导入时间", formatImportTime(library.importedAt))
             ColorOsInfoRow("校验", libraryValidationLabel(library.validation))
+            ColorOsInfoRow(
+                "共享副本",
+                if (library.gameLoadPath() != null) "可用" else "缺失，启用时将尝试修复",
+            )
             Spacer(Modifier.height(7.dp))
             Text(
                 text = "SHA-256",
@@ -352,9 +375,14 @@ private fun ExternalLibraryCard(
             Spacer(Modifier.height(14.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                 ColorOsButton(
-                    text = if (selected) "取消启用" else "启用",
+                    text = when {
+                        preparing -> "正在准备…"
+                        selected -> "取消启用"
+                        library.gameLoadPath() == null -> "准备共享副本"
+                        else -> "启用"
+                    },
                     onClick = onActivate,
-                    enabled = library.isRenderer(),
+                    enabled = library.isRenderer() && !preparing,
                     modifier = Modifier.weight(1f),
                 )
                 ColorOsButton(

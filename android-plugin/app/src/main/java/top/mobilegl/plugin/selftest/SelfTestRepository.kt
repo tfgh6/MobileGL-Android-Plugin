@@ -7,8 +7,12 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.ResultReceiver
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
@@ -97,32 +101,46 @@ fun extractMobileGlBuildInfo(result: SelfTestResult): MobileGlBuildInfo {
 class SelfTestRepository(private val context: Context) {
     private val dir = File(context.filesDir, "plugin")
     private val lastReport = File(dir, "last-post.json")
+    private val runMutex = Mutex()
 
     @Volatile
     private var cached: SelfTestResult? = null
 
     fun cached(): SelfTestResult? = cached ?: loadLast()
 
-    suspend fun run(config: PluginConfig, libraryPath: String? = null): SelfTestResult = withContext(Dispatchers.IO) {
-        val raw = try {
-            withTimeout(SELF_TEST_TIMEOUT_MS) {
-                runInWorker(config, libraryPath)
+    suspend fun run(config: PluginConfig, libraryPath: String? = null): SelfTestResult =
+        withContext(Dispatchers.IO) {
+            runMutex.withLock {
+                val raw = try {
+                    withTimeout(SELF_TEST_TIMEOUT_MS) {
+                        runInWorker(config, libraryPath)
+                    }
+                } catch (timeout: TimeoutCancellationException) {
+                    return@withLock SelfTestResult(
+                        ok = false,
+                        error = timeout.message ?: "driver POST timed out",
+                        backends = emptyList(),
+                        rawJson = "",
+                        finishedAt = System.currentTimeMillis(),
+                    )
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Throwable) {
+                    return@withLock SelfTestResult(
+                        ok = false,
+                        error = failure.message ?: failure.toString(),
+                        backends = emptyList(),
+                        rawJson = "",
+                        finishedAt = System.currentTimeMillis(),
+                    )
+                }
+                val parsed = parse(raw)
+                val result = parsed.copy(finishedAt = System.currentTimeMillis())
+                cached = result
+                save(raw)
+                result
             }
-        } catch (t: Throwable) {
-            return@withContext SelfTestResult(
-                ok = false,
-                error = t.message ?: t.toString(),
-                backends = emptyList(),
-                rawJson = "",
-                finishedAt = System.currentTimeMillis(),
-            )
         }
-        val parsed = parse(raw)
-        val result = parsed.copy(finishedAt = System.currentTimeMillis())
-        cached = result
-        save(raw)
-        result
-    }
 
     private suspend fun runInWorker(config: PluginConfig, libraryPath: String?): String =
         suspendCancellableCoroutine<String> { continuation ->
@@ -162,6 +180,9 @@ class SelfTestRepository(private val context: Context) {
                 putExtra(SelfTestWorkerService.EXTRA_CONFIG_JSON, config.toJson().toString())
                 putExtra(SelfTestWorkerService.EXTRA_LIBRARY_PATH, libraryPath)
                 putExtra(SelfTestWorkerService.EXTRA_RESULT_RECEIVER, receiver)
+            }
+            continuation.invokeOnCancellation {
+                context.stopService(Intent(context, SelfTestWorkerService::class.java))
             }
             if (context.startService(intent) == null) {
                 continuation.resumeWith(

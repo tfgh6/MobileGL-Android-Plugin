@@ -16,6 +16,11 @@ jobs:
           distribution: temurin
           java-version: '21'
 
+      - uses: android-actions/setup-android@v3
+
+      - name: Install project NDK
+        run: sdkmanager "cmake;3.22.1" "ndk;27.3.13750724"
+
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.10.2'
@@ -34,19 +39,37 @@ jobs:
           ORG_GRADLE_PROJECT_mobilegl.sfpew: 'true'
         run: gradle --no-daemon -Pmobilegl.prebuiltLibsDir="$GITHUB_WORKSPACE/prebuilt" -Pmobilegl.sfpew=true :app:assembleMagmaPluginDebugAndroidTest
 
-      - name: Build plugin APK
+      - name: Build debug and release APKs
         working-directory: android-plugin
         env:
           ORG_GRADLE_PROJECT_mobilegl.prebuiltLibsDir: ${{ github.workspace }}/prebuilt
           ORG_GRADLE_PROJECT_mobilegl.sfpew: 'true'
-        run: gradle --no-daemon -Pmobilegl.prebuiltLibsDir="$GITHUB_WORKSPACE/prebuilt" -Pmobilegl.sfpew=true :app:assembleMagmaPluginDebug
+        run: >-
+          gradle --no-daemon
+          -Pmobilegl.prebuiltLibsDir="$GITHUB_WORKSPACE/prebuilt"
+          -Pmobilegl.sfpew=true
+          :app:assembleMagmaPluginDebug
+          :app:assembleMagmaPluginRelease
+
+      - name: Verify APK native payloads
+        working-directory: android-plugin
+        env:
+          ORG_GRADLE_PROJECT_mobilegl.prebuiltLibsDir: ${{ github.workspace }}/prebuilt
+          ORG_GRADLE_PROJECT_mobilegl.sfpew: 'true'
+        run: >-
+          gradle --no-daemon
+          -Pmobilegl.prebuiltLibsDir="$GITHUB_WORKSPACE/prebuilt"
+          -Pmobilegl.sfpew=true
+          :app:verifyMagmaPluginDebugApk
+          :app:verifyMagmaPluginReleaseApk
 
       - name: Collect artifact
         run: |
-          cp android-plugin/app/build/outputs/apk/magmaPlugin/debug/MobileGL-MagmaPlugin-debug.apk \
-             MobileGL-SFPEW-MagmaPlugin-debug.apk
+          mkdir -p dist
+          cp android-plugin/app/build/outputs/apk/magmaPlugin/debug/MobileGL-UI-Debug-v26.0.26-Magma.apk dist/
+          cp android-plugin/app/build/outputs/apk/magmaPlugin/release/MobileGL-UI-v26.0.26.apk dist/
 
       - uses: actions/upload-artifact@v4
         with:
-          name: MobileGL-SFPEW-MagmaPlugin-debug
-          path: MobileGL-SFPEW-MagmaPlugin-debug.apk
+          name: MobileGL-UI-v26.0.26
+          path: dist/*.apk

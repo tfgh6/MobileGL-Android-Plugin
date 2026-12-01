@@ -1,0 +1,282 @@
+{
+  "schemaVersion": 1,
+  "sections": [
+    {
+      "title": "通用配置",
+      "items": [
+        {
+          "kind": "toggle",
+          "label": "禁用 GPU 计时器查询",
+          "key": "MOBILEGL_DISABLE_TIMERQUERY",
+          "default": "0"
+        },
+        {
+          "kind": "select",
+          "label": "Vulkan subgroup 模拟",
+          "key": "MOBILEGL_SUBGROUP_EMULATION",
+          "options": ["Auto", "ForceOn", "ForceOff"],
+          "default": "Auto"
+        },
+        {
+          "kind": "toggle",
+          "label": "Coherent AS flush",
+          "key": "MOBILEGL_COHERENT_AS_FLUSH",
+          "default": "0"
+        },
+        {
+          "kind": "toggle",
+          "label": "宽松语义",
+          "key": "MOBILEGL_RELAXED_SEMANTICS",
+          "default": "0"
+        },
+        {
+          "kind": "toggle",
+          "label": "禁用大缓冲复用",
+          "key": "MOBILEGL_DISABLE_LARGE_BUFFER_ADOPTION",
+          "default": "0"
+        },
+        {
+          "kind": "select",
+          "label": "异步着色器编译",
+          "key": "MOBILEGL_ASYNC_SHADER_COMPILE",
+          "options": ["Auto", "ForceOn", "ForceOff"],
+          "default": "Auto"
+        },
+        {
+          "kind": "text",
+          "label": "异步编译线程数",
+          "key": "MOBILEGL_ASYNC_SHADER_COMPILE_THREADS",
+          "default": "0"
+        },
+        {
+          "kind": "text",
+          "label": "帧在途数",
+          "key": "MOBILEGL_FRAMES_IN_FLIGHT",
+          "default": "3"
+        },
+        {
+          "kind": "text",
+          "label": "GPU 挂起预算 (ms)",
+          "key": "MOBILEGL_GPU_HANG_BUDGET_MS",
+          "default": "2000"
+        },
+        {
+          "kind": "select",
+          "label": "Shader cache",
+          "key": "MOBILEGL_SHADER_CACHE",
+          "options": ["Auto", "ForceOn", "ForceOff"],
+          "default": "Auto"
+        },
+        {
+          "kind": "toggle",
+          "label": "SPIR-V 校验",
+          "key": "MOBILEGL_ENABLE_SPIRV_VALIDATION",
+          "default": "0"
+        },
+        {
+          "kind": "heading",
+          "title": "诊断"
+        },
+        {
+          "kind": "toggle",
+          "label": "管道统计",
+          "key": "MOBILEGL_PIPE_STATS",
+          "default": "0"
+        },
+        {
+          "kind": "toggle",
+          "label": "FPS 日志",
+          "key": "MOBILEGL_FPS_LOG",
+          "default": "0"
+        },
+        {
+          "kind": "text",
+          "label": "统计周期 (帧)",
+          "key": "MOBILEGL_PIPE_STATS_PERIOD",
+          "default": "120"
+        }
+      ]
+    },
+    {
+      "title": "按后端配置",
+      "items": [
+        {
+          "kind": "select",
+          "label": "渲染后端",
+          "key": "MOBILEGL_BACKEND_TYPE",
+          "options": ["DirectVulkan", "DirectGLES"],
+          "default": "DirectVulkan"
+        },
+        {
+          "kind": "heading",
+          "title": "DirectVulkan / Magma"
+        },
+        {
+          "kind": "toggle",
+          "label": "R11G11B10F 回退格式",
+          "key": "MOBILEGL_MAGMA_R11G11B10F_FALLBACK",
+          "default": "0"
+        },
+        {
+          "kind": "text",
+          "label": "额外交换链图像",
+          "key": "MOBILEGL_MAGMA_EXTRA_SWAPCHAIN_IMAGES",
+          "default": "0"
+        },
+        {
+          "kind": "select",
+          "label": "分片拷贝",
+          "key": "MOBILEGL_MAGMA_SPLIT_SLICE_COPIES",
+          "options": ["Auto", "ForceOn", "ForceOff"],
+          "default": "Auto"
+        },
+        {
+          "kind": "select",
+          "label": "Pass 缓存",
+          "key": "MOBILEGL_MAGMA_PASS_CACHE",
+          "options": ["Auto", "ForceOn", "ForceOff"],
+          "default": "Auto"
+        },
+        {
+          "kind": "select",
+          "label": "丢弃后重发状态（兼容）",
+          "key": "MOBILEGL_MAGMA_REEMIT_STATE_AFTER_DISCARD",
+          "options": ["Auto", "ForceOn", "ForceOff"],
+          "default": "Auto"
+        },
+        {
+          "kind": "select",
+          "label": "禁用混合深度写入",
+          "key": "MOBILEGL_MAGMA_DISABLE_BLENDED_DEPTH_WRITE",
+          "options": ["Auto", "ForceOn", "ForceOff"],
+          "default": "Auto"
+        },
+        {
+          "kind": "select",
+          "label": "E5 raw reads",
+          "key": "MOBILEGL_MAGMA_E5_RAW_READS",
+          "options": ["Auto", "ForceOn", "ForceOff"],
+          "default": "Auto"
+        },
+        {
+          "kind": "heading",
+          "title": "DirectGLES / Espryt"
+        },
+        {
+          "kind": "toggle",
+          "label": "启用 texture view",
+          "key": "MOBILEGL_ESPRYT_ENABLE_TEXTURE_VIEW",
+          "default": "0"
+        },
+        {
+          "kind": "toggle",
+          "label": "使用 ANGLE",
+          "key": "MOBILEGL_ESPRYT_USE_ANGLE",
+          "default": "0"
+        },
+        {
+          "kind": "toggle",
+          "label": "禁用上传环",
+          "key": "MOBILEGL_ESPRYT_DISABLE_UPLOAD_RING",
+          "default": "0"
+        },
+        {
+          "kind": "toggle",
+          "label": "避免 sampler mipmap min filter",
+          "key": "MOBILEGL_ESPRYT_AVOID_SAMPLER_MIPMAP_MIN_FILTER",
+          "default": "0"
+        },
+        {
+          "kind": "select",
+          "label": "VAO shadow",
+          "key": "MOBILEGL_ESPRYT_VAO_SHADOW",
+          "options": ["Auto", "ForceOn", "ForceOff"],
+          "default": "Auto"
+        },
+        {
+          "kind": "select",
+          "label": "延迟 geometry emits",
+          "key": "MOBILEGL_ESPRYT_DEFER_GEOMETRY_EMITS",
+          "options": ["Auto", "ForceOn", "ForceOff"],
+          "default": "Auto"
+        },
+        {
+          "kind": "text",
+          "label": "上传环大小 (MiB)",
+          "key": "MOBILEGL_PIPE_INDEX_MIRROR_MB",
+          "default": "64"
+        }
+      ]
+    },
+    {
+      "title": "SFPEW 后端",
+      "items": [
+        {
+          "kind": "select",
+          "label": "SFPEW 后端",
+          "key": "SFPEW_EGL",
+          "options": ["libMobileGL.so", "libEGL.so"],
+          "default": "libMobileGL.so"
+        },
+        {
+          "kind": "toggle",
+          "label": "SFPEW 宽松上下文",
+          "key": "SFPEW_RELAXED_CONTEXT",
+          "default": "0"
+        },
+        {
+          "kind": "toggle",
+          "label": "SFPEW 关闭 MultiDrawArrays",
+          "key": "SFPEW_NO_MULTIDRAWARRAYS",
+          "default": "0"
+        },
+        {
+          "kind": "toggle",
+          "label": "SFPEW 手动 mip 生成",
+          "key": "SFPEW_MANUAL_MIPGEN",
+          "default": "1"
+        }
+      ]
+    }
+  ],
+  "launcher": {
+    "backendKey": "MOBILEGL_BACKEND_TYPE",
+    "backendTitle": "mobilegl_backend_type_title",
+    "normalEnv": [
+      {
+        "key": "LIBGL_ES",
+        "value": "3"
+      },
+      {
+        "key": "POJAV_RENDERER",
+        "value": "opengles3"
+      }
+    ],
+    "options": [
+      {
+        "key": "MOBILEGL_DISABLE_TIMERQUERY",
+        "title": "mobilegl_disable_timerquery_title"
+      },
+      {
+        "key": "MOBILEGL_SUBGROUP_EMULATION",
+        "title": "mobilegl_disable_subgroup_title"
+      },
+      {
+        "key": "MOBILEGL_MAGMA_R11G11B10F_FALLBACK",
+        "title": "mobilegl_r11g11b10f_fallback_title"
+      },
+      {
+        "key": "MOBILEGL_FRAMES_IN_FLIGHT"
+      },
+      {
+        "key": "MOBILEGL_ESPRYT_USE_ANGLE"
+      },
+      {
+        "key": "MOBILEGL_COHERENT_AS_FLUSH"
+      },
+      {
+        "key": "MOBILEGL_RELAXED_SEMANTICS"
+      }
+    ]
+  }
+}

@@ -11,7 +11,6 @@ class PluginConfigTest {
         val expected = PluginConfig(
             backend = "DirectGLES",
             sfpewEnabled = true,
-            autoSelfTest = true,
             selfTestLibraryPath = "/data/app/test/libMobileGL.so",
             activeRendererLibPath = "/sdcard/MobileGL/libs/libMobileGL.so",
             activeRendererVersion = "26.0.9",
@@ -21,7 +20,6 @@ class PluginConfigTest {
                 "MOBILEGL_ESPRYT_USE_ANGLE" to "1",
                 "LIBGL_ES" to "3",
             ),
-            theme = "light",
         )
 
         assertEquals(expected, PluginConfig.fromJson(expected.toJson()))
@@ -36,5 +34,15 @@ class PluginConfigTest {
         assertNull(parsed.activeRendererLibPath)
         assertNull(parsed.activeRendererVersion)
         assertNull(parsed.activeRendererCommit)
+    }
+
+    @Test
+    fun missingBackendUsesTheFlavorDefault() {
+        val parsed = PluginConfig.fromJson(
+            org.json.JSONObject(),
+            defaultBackend = "DirectGLES",
+        )
+
+        assertEquals("DirectGLES", parsed.backend)
     }
 }

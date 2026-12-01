@@ -3,6 +3,7 @@ package top.mobilegl.plugin
 
 import android.system.Os
 import top.mobilegl.plugin.config.PluginConfig
+import top.mobilegl.plugin.config.RuntimeConfigText
 
 /**
  * Applies the user's configuration to the current process environment.
@@ -21,7 +22,12 @@ object NativeEnv {
         set("LIBGL_ES", "3")
         set("POJAV_RENDERER", "opengles3")
         config.env.forEach { (key, value) ->
-            if (key != "MOBILEGL_BACKEND_TYPE" && keyPattern.matches(key) && value.isNotBlank()) {
+            if (
+                key != "MOBILEGL_BACKEND_TYPE" &&
+                keyPattern.matches(key) &&
+                value.isNotBlank() &&
+                RuntimeConfigText.isSafeValue(value)
+            ) {
                 set(key, value)
             }
         }
