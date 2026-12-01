@@ -34,7 +34,6 @@ internal object ConfigOptions {
     val sections = listOf(
         ConfigSection(
             title = "通用配置",
-            note = "通用项；点选后仍要点“保存配置”写入文件。",
             items = listOf(
                 ConfigItem.Toggle("禁用 GPU 计时器查询", "MOBILEGL_DISABLE_TIMERQUERY"),
                 ConfigItem.Select(

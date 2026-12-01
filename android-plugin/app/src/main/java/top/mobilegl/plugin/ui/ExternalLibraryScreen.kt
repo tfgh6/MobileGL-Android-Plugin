@@ -82,7 +82,6 @@ internal fun ExternalLibraryScreen(
                 importing = false
                 message = buildString {
                     append("成功导入 $succeeded / ${uris.size} 个外部库")
-                    if (succeeded > 0) append("，AArch64 ELF 与库类型校验通过")
                     if (failures.isNotEmpty()) {
                         append("\n失败项：\n")
                         append(failures.joinToString("\n"))
@@ -126,7 +125,7 @@ internal fun ExternalLibraryScreen(
                                 color = palette.ink,
                             )
                             Text(
-                                text = "AArch64 ELF · 特征符号 · SHA-256 去重",
+                                text = "批量导入 · 自动检查 · 重复文件识别",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = palette.inkSecondary,
                             )
@@ -134,7 +133,7 @@ internal fun ExternalLibraryScreen(
                     }
                     Spacer(Modifier.height(14.dp))
                     Text(
-                        text = "可一次选择多个文件。导入时会拒绝错误架构、缺失特征符号和重复文件。",
+                        text = "可一次选择多个文件，自动检查兼容性和重复项。",
                         style = MaterialTheme.typography.bodySmall,
                         color = palette.inkSecondary,
                     )
@@ -338,7 +337,7 @@ private fun ExternalLibraryCard(
             )
             ColorOsInfoRow("文件大小", formatFileSize(library.size))
             ColorOsInfoRow("导入时间", formatImportTime(library.importedAt))
-            ColorOsInfoRow("校验", library.validation)
+            ColorOsInfoRow("校验", libraryValidationLabel(library.validation))
             Spacer(Modifier.height(7.dp))
             Text(
                 text = "SHA-256",
@@ -365,16 +364,15 @@ private fun ExternalLibraryCard(
                     modifier = Modifier.weight(1f),
                 )
             }
-            if (!library.isRenderer()) {
-                Spacer(Modifier.height(9.dp))
-                Text(
-                    text = "当前版本只允许把 MobileGL 渲染器设为直接加载库；SFPEW 文件仍会保留在列表中。",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = palette.inkSecondary,
-                )
-            }
         }
     }
+}
+
+private fun libraryValidationLabel(validation: String): String = when {
+    validation.contains("MobileGL", ignoreCase = true) -> "MobileGL 渲染器校验通过"
+    validation.contains("SFPEW", ignoreCase = true) -> "SFPEW 包装器校验通过"
+    validation.contains("未识别") -> "未识别库类型"
+    else -> validation
 }
 
 private fun formatImportTime(timestamp: Long): String =

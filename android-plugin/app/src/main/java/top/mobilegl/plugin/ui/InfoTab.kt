@@ -121,15 +121,6 @@ internal fun InfoTab(
             )
         }
 
-        StaggeredReveal(5) {
-            Spacer(Modifier.height(14.dp))
-            Text(
-                text = "KernelSU-inspired segmented UI · ColorOS visual language",
-                modifier = Modifier.padding(horizontal = 6.dp),
-                color = palette.inkSecondary,
-                style = MaterialTheme.typography.labelSmall,
-            )
-        }
         Spacer(Modifier.height(28.dp))
     }
 }

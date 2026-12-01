@@ -135,7 +135,7 @@ internal fun SettingsTab(
                                 "当前按直连 MobileGL 使用；打开后适合 1.16.5 及以下版本。"
                             }
                         } else {
-                            "当前安装包是直连版，不含 libSimpleFPEWrapper.so"
+                            "当前安装包不包含 SFPEW 包装器"
                         },
                         checked = config.sfpewEnabled,
                         enabled = BuildConfig.SFPEW_BUNDLED,
@@ -221,12 +221,6 @@ internal fun SettingsTab(
             )
         }
 
-        Text(
-            text = "KernelSU-inspired segmented preferences",
-            modifier = Modifier.padding(top = 16.dp, start = 6.dp),
-            color = palette.inkSecondary,
-            style = MaterialTheme.typography.labelSmall,
-        )
         Spacer(Modifier.height(28.dp))
     }
 }

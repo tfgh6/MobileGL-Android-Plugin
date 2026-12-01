@@ -164,12 +164,6 @@ internal fun ConfigScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = palette.ink,
                 )
-                Spacer(Modifier.height(7.dp))
-                Text(
-                    text = "官方 CI 的 libMobileGL.so 只读环境变量；本项目补丁库会在启动时读取此文件。",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = palette.inkSecondary,
-                )
                 Spacer(Modifier.height(16.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                     ColorOsButton(
@@ -183,7 +177,7 @@ internal fun ConfigScreen(
                             val latest = readLatest()
                             lastPersistedText = latest
                             text = latest
-                            message = "已重新读取，不会自动回写"
+                            message = "已重新读取"
                         },
                         filled = false,
                         modifier = Modifier.weight(1f),

@@ -97,7 +97,7 @@ internal fun SelfTestScreen(
                                 color = palette.ink,
                             )
                             Text(
-                                text = "与官方 MobileGL Action APK 使用同一套 Driver POST",
+                                text = "检测当前驱动的图形能力与兼容性问题",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = palette.inkSecondary,
                             )
@@ -183,7 +183,7 @@ internal fun SelfTestScreen(
                     )
                     Spacer(Modifier.height(5.dp))
                     Text(
-                        text = "点上面的“运行自检”。它会加载 libMobileGL.so 并枚举当前驱动。",
+                        text = "点击上方“运行自检”开始检测。",
                         style = MaterialTheme.typography.bodySmall,
                         color = palette.inkSecondary,
                     )
@@ -296,7 +296,7 @@ private fun SelfTestSummary(report: SelfTestResult) {
         if (bugs > 0) {
             Spacer(Modifier.height(5.dp))
             Text(
-                text = "已知驱动问题 $bugs 项（见下方 Known driver bugs）",
+                text = "已知驱动问题 $bugs 项",
                 style = MaterialTheme.typography.labelSmall,
                 color = palette.inkSecondary,
             )
@@ -351,7 +351,7 @@ private fun BackendCard(
         if (!backend.available) {
             Spacer(Modifier.height(10.dp))
             Text(
-                text = "Driver not present / not probeable",
+                text = "未检测到该驱动或无法探测",
                 style = MaterialTheme.typography.bodySmall,
                 color = palette.inkSecondary,
             )
@@ -367,7 +367,7 @@ private fun BackendCard(
             if (backend.knownDriverBugs.isNotEmpty()) {
                 Spacer(Modifier.height(12.dp))
                 Text(
-                    text = "Known driver bugs",
+                    text = "已知驱动问题",
                     style = MaterialTheme.typography.titleSmall,
                     color = palette.ink,
                 )
@@ -384,7 +384,7 @@ private fun BackendCard(
             if (formats != null) {
                 Spacer(Modifier.height(12.dp))
                 Text(
-                    text = "Format capabilities",
+                    text = "格式能力",
                     style = MaterialTheme.typography.titleSmall,
                     color = palette.ink,
                 )
@@ -494,7 +494,7 @@ private fun FormatTable(capabilities: FormatCapabilities, rows: List<FormatRow>)
     ) {
         Row {
             TableCell(
-                text = "Format",
+                text = "格式",
                 width = 150.dp,
                 background = palette.surfaceMuted,
                 foreground = palette.ink,
@@ -529,7 +529,7 @@ private fun FormatTable(capabilities: FormatCapabilities, rows: List<FormatRow>)
                         else -> palette.danger
                     }
                     TableCell(
-                        text = if (full) "Full" else if (caveat) "Caveat" else "None",
+                        text = if (full) "完整" else if (caveat) "有限" else "不支持",
                         width = 104.dp,
                         background = color,
                         foreground = if (caveat) Color(0xFF241B08) else Color.White,
@@ -577,7 +577,7 @@ private fun RawReportCard(
     val open = "raw" in expanded
     ColorOsCard {
         Text(
-            text = "Raw report",
+            text = "原始报告",
             style = MaterialTheme.typography.titleMedium,
             color = palette.ink,
         )
