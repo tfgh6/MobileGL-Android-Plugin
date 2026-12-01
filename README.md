@@ -31,7 +31,8 @@ Current release: **v26.0.26**
 GitHub Releases: <https://github.com/tfgh6/MobileGL-Android-Plugin/releases/latest>
 
 - `MobileGL-UI-v26.0.26.apk`: formal release containing every current feature.
-- `MobileGL-UI-Debug-v26.0.26-Magma.apk`: debug build for testing and log collection.
+- `MobileGL-UI-Debug-v26.0.26-Magma.apk`: debug build distributed through the
+  **GitHub Actions artifact** from each main-branch build.
 
 Requirements:
 

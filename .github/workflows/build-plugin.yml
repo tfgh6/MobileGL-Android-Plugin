@@ -63,13 +63,12 @@ jobs:
           :app:verifyMagmaPluginDebugApk
           :app:verifyMagmaPluginReleaseApk
 
-      - name: Collect artifact
+      - name: Collect debug artifact
         run: |
           mkdir -p dist
           cp android-plugin/app/build/outputs/apk/magmaPlugin/debug/MobileGL-UI-Debug-v26.0.26-Magma.apk dist/
-          cp android-plugin/app/build/outputs/apk/magmaPlugin/release/MobileGL-UI-v26.0.26.apk dist/
 
       - uses: actions/upload-artifact@v4
         with:
-          name: MobileGL-UI-v26.0.26
+          name: MobileGL-UI-Debug-v26.0.26
           path: dist/*.apk
