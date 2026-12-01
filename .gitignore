@@ -7,3 +7,4 @@ android-plugin/.kotlin/
 android-plugin/local.properties
 *.log
 *.apk
+.tools/

@@ -14,8 +14,6 @@ data class PluginConfig(
     val backend: String = "DirectVulkan",
     val sfpewEnabled: Boolean = false,
     val autoSelfTest: Boolean = false,
-    val activeDriverId: String? = null,
-    val activeIcdPath: String? = null,
     val selfTestLibraryPath: String? = null,
     val activeRendererLibPath: String? = null,
     val activeRendererVersion: String? = null,
@@ -29,8 +27,6 @@ data class PluginConfig(
         root.put("backend", backend)
         root.put("sfpewEnabled", sfpewEnabled)
         root.put("autoSelfTest", autoSelfTest)
-        root.put("activeDriverId", activeDriverId ?: JSONObject.NULL)
-        root.put("activeIcdPath", activeIcdPath ?: JSONObject.NULL)
         root.put("selfTestLibraryPath", selfTestLibraryPath ?: JSONObject.NULL)
         root.put("activeRendererLibPath", activeRendererLibPath ?: JSONObject.NULL)
         root.put("activeRendererVersion", activeRendererVersion ?: JSONObject.NULL)
@@ -69,8 +65,6 @@ data class PluginConfig(
                 backend = backend,
                 sfpewEnabled = root.optBoolean("sfpewEnabled", false),
                 autoSelfTest = root.optBoolean("autoSelfTest", false),
-                activeDriverId = if (root.isNull("activeDriverId")) null else root.optString("activeDriverId").ifEmpty { null },
-                activeIcdPath = if (root.isNull("activeIcdPath")) null else root.optString("activeIcdPath").ifEmpty { null },
                 selfTestLibraryPath = if (root.isNull("selfTestLibraryPath")) null else root.optString("selfTestLibraryPath").ifEmpty { null },
                 activeRendererLibPath = if (root.isNull("activeRendererLibPath")) null else root.optString("activeRendererLibPath").ifEmpty { null },
                 activeRendererVersion = if (root.isNull("activeRendererVersion")) null else root.optString("activeRendererVersion").ifEmpty { null },

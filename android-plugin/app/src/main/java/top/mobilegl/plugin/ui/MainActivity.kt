@@ -2,6 +2,7 @@
 package top.mobilegl.plugin.ui
 
 import android.graphics.Color
+import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import android.view.View
@@ -23,14 +24,19 @@ import top.mobilegl.plugin.config.ConfigStore
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // System UI stays visible (status/navigation bars), like MobileGlues 2.0.
-        // Draw edge to edge so the app background reaches behind the transparent bars.
+        // ColorOS-style edge-to-edge canvas. The Compose theme updates the icon
+        // appearance again when the system light/dark mode changes.
         WindowCompat.setDecorFitsSystemWindows(window, false)
         window.statusBarColor = Color.TRANSPARENT
         window.navigationBarColor = Color.TRANSPARENT
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+        }
+        val darkTheme = resources.configuration.uiMode and
+            Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
         WindowInsetsControllerCompat(window, window.decorView).apply {
-            isAppearanceLightStatusBars = true
-            isAppearanceLightNavigationBars = true
+            isAppearanceLightStatusBars = !darkTheme
+            isAppearanceLightNavigationBars = !darkTheme
         }
         val store = ConfigStore(this)
         val config = store.load()

@@ -27,13 +27,6 @@ object NativeEnv {
         }
         // Apply last so a stale MOBILEGL_BACKEND_TYPE in env cannot override the UI choice.
         set("MOBILEGL_BACKEND_TYPE", config.backend)
-        // Reserved for the PanVK phase: only active when a driver pack generated an ICD.
-        val icd = config.activeIcdPath
-        if (!icd.isNullOrBlank()) {
-            set("VK_ICD_FILENAMES", icd)
-            set("VK_DRIVER_FILES", icd)
-            set("VK_LOADER_DEBUG", "error,warn")
-        }
     }
 
     private fun set(key: String, value: String) {

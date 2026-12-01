@@ -46,7 +46,7 @@ class RuntimeConfigWriter(private val context: Context) {
         var reason: String? = null
         try {
             shared.parentFile?.mkdirs()
-            shared.writeText(text)
+            writeAtomically(shared, text)
             sharedWritten = true
         } catch (t: Throwable) {
             reason = if (!hasAllFilesAccess()) {
@@ -60,7 +60,7 @@ class RuntimeConfigWriter(private val context: Context) {
         var privateWritten = false
         try {
             private.parentFile?.mkdirs()
-            private.writeText(text)
+            writeAtomically(private, text)
             privateWritten = true
         } catch (_: Throwable) {
         }
@@ -79,19 +79,28 @@ class RuntimeConfigWriter(private val context: Context) {
         return runCatching { if (shared.isFile) shared.readText() else null }.getOrNull()
     }
 
+    fun readPrivate(): String? {
+        val private = File(context.filesDir, "plugin/runtime.conf")
+        return runCatching { if (private.isFile) private.readText() else null }.getOrNull()
+    }
+
     fun writeRaw(text: String): Status {
         var sharedWritten = false
         var reason: String? = null
         val shared = File("/sdcard/MobileGL/runtime.conf")
         try {
             shared.parentFile?.mkdirs()
-            shared.writeText(text)
+            writeAtomically(shared, text)
             sharedWritten = true
         } catch (t: Throwable) {
             reason = if (!hasAllFilesAccess()) "未授予“所有文件访问权限”，共享路径不可写" else t.message
         }
         val privateFile = File(context.filesDir, "plugin/runtime.conf")
-        val privateWritten = runCatching { privateFile.parentFile?.mkdirs(); privateFile.writeText(text); true }.getOrDefault(false)
+        val privateWritten = runCatching {
+            privateFile.parentFile?.mkdirs()
+            writeAtomically(privateFile, text)
+            true
+        }.getOrDefault(false)
         return Status(shared.absolutePath, sharedWritten, privateFile.absolutePath, privateWritten, reason)
     }
 
@@ -100,6 +109,18 @@ class RuntimeConfigWriter(private val context: Context) {
             Environment.isExternalStorageManager()
         } else {
             true
+        }
+    }
+
+    private fun writeAtomically(target: File, text: String) {
+        val tmp = File(target.parentFile, ".${target.name}.${System.nanoTime()}.tmp")
+        try {
+            tmp.writeText(text)
+            if (!tmp.renameTo(target)) {
+                target.writeText(text)
+            }
+        } finally {
+            tmp.delete()
         }
     }
 }

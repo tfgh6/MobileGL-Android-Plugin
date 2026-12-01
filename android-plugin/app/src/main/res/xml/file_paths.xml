@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <cache-path
+        name="self_test_reports"
+        path="self-test-reports/" />
+</paths>

@@ -2,14 +2,20 @@
 package top.mobilegl.plugin.selftest
 
 import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.ResultReceiver
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
-import top.mobilegl.plugin.NativeEnv
-import top.mobilegl.plugin.PostActivity
 import top.mobilegl.plugin.config.PluginConfig
 import java.io.File
+import kotlin.coroutines.resume
 
 data class CheckItem(
     val name: String,
@@ -57,6 +63,32 @@ data class SelfTestResult(
     val finishedAt: Long,
 )
 
+data class MobileGlBuildInfo(
+    val version: String?,
+    val commit: String?,
+)
+
+fun extractMobileGlBuildInfo(result: SelfTestResult): MobileGlBuildInfo {
+    val text = buildString {
+        result.backends.forEach { backend ->
+            appendLine(backend.renderer)
+            backend.checks.forEach { check ->
+                appendLine(check.name)
+                appendLine(check.detail)
+            }
+        }
+    }
+    val version = Regex("MobileGL\\s+v?([0-9][0-9A-Za-z._+\\-]{0,40})")
+        .find(text)
+        ?.groupValues
+        ?.getOrNull(1)
+    val commit = Regex("GIT@([0-9a-fA-F]{6,40})")
+        .find(text)
+        ?.groupValues
+        ?.getOrNull(1)
+    return MobileGlBuildInfo(version, commit)
+}
+
 /**
  * Runs MobileGL's official Driver POST (same libMobileGL JNI entry the upstream
  * Action APK uses) and parses the full report: checks, known driver bugs and the
@@ -72,12 +104,9 @@ class SelfTestRepository(private val context: Context) {
     fun cached(): SelfTestResult? = cached ?: loadLast()
 
     suspend fun run(config: PluginConfig, libraryPath: String? = null): SelfTestResult = withContext(Dispatchers.IO) {
-        NativeEnv.apply(config)
         val raw = try {
-            if (libraryPath.isNullOrBlank()) {
-                PostActivity.runDriverPostJson()
-            } else {
-                PostActivity.runDriverPostJsonFrom(libraryPath)
+            withTimeout(SELF_TEST_TIMEOUT_MS) {
+                runInWorker(config, libraryPath)
             }
         } catch (t: Throwable) {
             return@withContext SelfTestResult(
@@ -94,6 +123,54 @@ class SelfTestRepository(private val context: Context) {
         save(raw)
         result
     }
+
+    private suspend fun runInWorker(config: PluginConfig, libraryPath: String?): String =
+        suspendCancellableCoroutine<String> { continuation ->
+            val receiver = object : ResultReceiver(Handler(Looper.getMainLooper())) {
+                override fun onReceiveResult(resultCode: Int, resultData: Bundle) {
+                    if (!continuation.isActive) return
+                    val error = resultData.getString(SelfTestWorkerService.EXTRA_ERROR)
+                    val resultPath = resultData.getString(SelfTestWorkerService.EXTRA_RESULT_PATH)
+                    if (
+                        resultCode != SelfTestWorkerService.RESULT_OK ||
+                        resultPath.isNullOrBlank()
+                    ) {
+                        continuation.resumeWith(
+                            Result.failure(
+                                IllegalStateException(
+                                    "driver POST failed: ${error ?: "unknown worker error"}",
+                                ),
+                            ),
+                        )
+                        return
+                    }
+                    val raw = runCatching {
+                        val file = File(resultPath)
+                        try {
+                            file.readText()
+                        } finally {
+                            file.delete()
+                        }
+                    }.getOrElse {
+                        continuation.resumeWith(Result.failure(it))
+                        return
+                    }
+                    continuation.resume(raw)
+                }
+            }
+            val intent = Intent(context, SelfTestWorkerService::class.java).apply {
+                putExtra(SelfTestWorkerService.EXTRA_CONFIG_JSON, config.toJson().toString())
+                putExtra(SelfTestWorkerService.EXTRA_LIBRARY_PATH, libraryPath)
+                putExtra(SelfTestWorkerService.EXTRA_RESULT_RECEIVER, receiver)
+            }
+            if (context.startService(intent) == null) {
+                continuation.resumeWith(
+                    Result.failure(
+                        IllegalStateException("self-test worker service did not start"),
+                    ),
+                )
+            }
+        }
 
     fun rawShareText(): String = cached()?.rawJson ?: ""
 
@@ -224,5 +301,9 @@ class SelfTestRepository(private val context: Context) {
         }
         if (capabilities.isEmpty() || targets.isEmpty()) return null
         return FormatCapabilities(capabilities, targets)
+    }
+
+    private companion object {
+        const val SELF_TEST_TIMEOUT_MS = 120_000L
     }
 }

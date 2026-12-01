@@ -3,20 +3,27 @@ package top.mobilegl.plugin.driver
 
 import android.content.Context
 import android.net.Uri
+import android.provider.OpenableColumns
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import java.io.File
+import java.io.InputStream
+import java.io.OutputStream
 import java.security.MessageDigest
 
+enum class ExternalLibraryKind(val displayName: String) {
+    RENDERER("MobileGL 渲染器"),
+    SFPEW("SFPEW 包装器"),
+    UNKNOWN("未识别"),
+}
+
 /**
- * Imported .so files. Two kinds are understood:
- *  - libMobileGL.so: an updated renderer library (used for the in-plugin self-test;
- *    the game process still loads the copy packaged in the APK, because that is what
- *    the launcher resolves from the plugin);
- *  - libSimpleFPEWrapper.so: SimpleFPEWrapper, a fixed-function front end that can sit
- *    in front of MobileGL or the system GLES driver.
+ * A separately imported native library.
  *
- * Files are validated as 64-bit little-endian AArch64 ELF before they are stored.
+ * Every file has a unique storage name and its own metadata sidecar. That allows multiple
+ * builds with the same original filename to coexist and keeps the import timestamp and
+ * validation result stable even if the file's mtime changes.
  */
 data class ExternalLibrary(
     val name: String,
@@ -25,9 +32,15 @@ data class ExternalLibrary(
     val size: Long,
     val sha256: String,
     val importedAt: Long,
+    val abi: String = "arm64-v8a",
+    val kind: ExternalLibraryKind = ExternalLibraryKind.UNKNOWN,
+    val version: String? = null,
+    val commit: String? = null,
+    val validation: String = "AArch64 ELF",
 ) {
-    fun isRenderer(): Boolean = name.contains("MobileGL", ignoreCase = true) && !name.contains("FPE")
-    fun isSfpew(): Boolean = name.contains("SimpleFPE", ignoreCase = true) || name.contains("FPEWrapper", ignoreCase = true)
+    fun isRenderer(): Boolean = kind == ExternalLibraryKind.RENDERER
+    fun isSfpew(): Boolean = kind == ExternalLibraryKind.SFPEW
+    fun loadPath(): String = sharedFile?.absolutePath ?: file.absolutePath
 }
 
 class ExternalLibraryRepository(private val context: Context) {
@@ -39,83 +52,212 @@ class ExternalLibraryRepository(private val context: Context) {
     fun list(): List<ExternalLibrary> {
         root.mkdirs()
         return (root.listFiles() ?: emptyArray())
-            .filter { it.isFile && it.name.endsWith(".so") }
-            .sortedByDescending { it.lastModified() }
-            .mapNotNull { file ->
-                runCatching {
-                    ExternalLibrary(
-                        name = file.name,
-                        file = file,
-                        sharedFile = File(sharedRoot, file.name).takeIf { it.isFile },
-                        size = file.length(),
-                        sha256 = sha256(file),
-                        importedAt = file.lastModified(),
-                    )
-                }.getOrNull()
-            }
+            .asSequence()
+            .filter { it.isFile && it.name.endsWith(".so", ignoreCase = true) }
+            .mapNotNull { file -> readMetadata(file) ?: legacyMetadata(file) }
+            .sortedByDescending { it.importedAt }
+            .toList()
+    }
+
+    fun updateBuildInfo(
+        library: ExternalLibrary,
+        version: String?,
+        commit: String?,
+    ): ExternalLibrary {
+        val normalizedVersion = version?.trim()?.takeIf { it.isNotEmpty() }
+        val normalizedCommit = commit?.trim()?.takeIf { it.isNotEmpty() }
+        if (normalizedVersion == null && normalizedCommit == null) return library
+        val updated = library.copy(
+            version = normalizedVersion ?: library.version,
+            commit = normalizedCommit ?: library.commit,
+        )
+        saveMetadata(updated)
+        return updated
     }
 
     suspend fun import(uri: Uri): Result<ExternalLibrary> = withContext(Dispatchers.IO) {
-        runCatching {
-            val temp = File(context.cacheDir, "import-" + System.currentTimeMillis() + ".so")
+        runCatching { importBlocking(uri) }
+    }
+
+    private fun importBlocking(uri: Uri): ExternalLibrary {
+        root.mkdirs()
+        val temp = File.createTempFile("mobilegl-import-", ".so", context.cacheDir)
+        var installedFile: File? = null
+        var installedShared: File? = null
+        var committed = false
+        try {
             context.contentResolver.openInputStream(uri)?.use { input ->
-                temp.outputStream().use { output ->
-                    input.copyTo(output, 1024 * 1024)
-                }
+                temp.outputStream().use { output -> copyLimited(input, output, MAX_LIBRARY_BYTES) }
             } ?: error("无法读取所选文件")
-            if (temp.length() > 128L * 1024 * 1024) error("文件超过 128 MiB")
-            if (!isArm64Elf(temp)) error("不是 arm64 ELF（需要 AArch64 64 位小端 .so）")
-            if (!isMobileGlLibrary(temp)) error("不是 MobileGL 的 .so（需要包含 MobileGL Driver POST / EGL 符号）")
-            val baseName = sanitize(uri.lastPathSegment?.substringAfterLast('/') ?: "imported.so")
-            val name = if (baseName.endsWith(".so")) baseName else baseName + ".so"
-            root.mkdirs()
-            val target = File(root, name)
-            if (!temp.renameTo(target)) {
-                temp.copyTo(target, overwrite = true)
-                temp.delete()
+            if (temp.length() <= 0L) error("所选文件为空")
+
+            validateArm64SharedObject(temp)
+            val inspection = inspectBinary(temp)
+            val kind = classifyExternalLibrary(inspection)
+                ?: error("不是可识别的 MobileGL 渲染器或 SFPEW 包装器")
+            val digest = sha256(temp)
+            if (list().any { it.sha256.equals(digest, ignoreCase = true) }) {
+                error("已导入相同 SHA-256 的库")
             }
-            // Shared copy: the game process (launcher UID) cannot read this app's
-            // filesDir, but libRendererProxy.so can memfd-load a .so from /sdcard.
+
+            val displayName = queryDisplayName(uri)
+            val sanitized = sanitizeLibraryName(displayName)
+            val storageName = System.currentTimeMillis().toString() + "-" +
+                digest.take(8) + "-" + sanitized
+            val target = File(root, storageName)
+            installedFile = target
+            try {
+                temp.copyTo(target, overwrite = false)
+            } catch (failure: Throwable) {
+                target.delete()
+                throw failure
+            }
+
             val shared = runCatching {
                 sharedRoot.mkdirs()
-                val out = File(sharedRoot, name)
+                val out = File(sharedRoot, storageName)
                 target.copyTo(out, overwrite = true)
                 out
             }.getOrNull()
-            ExternalLibrary(name, target, shared, target.length(), sha256(target), System.currentTimeMillis())
+            installedShared = shared
+
+            val library = ExternalLibrary(
+                name = displayName,
+                file = target,
+                sharedFile = shared,
+                size = target.length(),
+                sha256 = digest,
+                importedAt = System.currentTimeMillis(),
+                abi = "arm64-v8a",
+                kind = kind,
+                version = inspection.version,
+                commit = inspection.commit,
+                validation = validationLabel(kind),
+            )
+            saveMetadata(library)
+            committed = true
+            return library
+        } finally {
+            temp.delete()
+            if (!committed) {
+                installedShared?.delete()
+                installedFile?.delete()
+            }
         }
     }
 
     fun delete(library: ExternalLibrary): Boolean {
         val canonicalRoot = root.canonicalPath + File.separator
         if (!library.file.canonicalPath.startsWith(canonicalRoot)) return false
-        library.sharedFile?.delete()
+        metadataFile(library.file).delete()
+        runCatching {
+            val canonicalSharedRoot = sharedRoot.canonicalPath + File.separator
+            if (library.sharedFile?.canonicalPath?.startsWith(canonicalSharedRoot) == true) {
+                library.sharedFile.delete()
+            }
+        }
         return library.file.delete()
     }
 
-    private fun sanitize(name: String): String =
-        name.replace(Regex("[^A-Za-z0-9._-]"), "_").take(96)
+    private fun readMetadata(file: File): ExternalLibrary? = runCatching {
+        val json = JSONObject(metadataFile(file).readText())
+        val storageName = file.name
+        val kind = runCatching {
+            ExternalLibraryKind.valueOf(json.optString("kind", ExternalLibraryKind.UNKNOWN.name))
+        }.getOrDefault(ExternalLibraryKind.UNKNOWN)
+        val storedHash = json.optString("sha256")
+        ExternalLibrary(
+            name = json.optString("name", file.name),
+            file = file,
+            sharedFile = File(sharedRoot, storageName).takeIf { it.isFile },
+            size = file.length(),
+            sha256 = storedHash.ifBlank { sha256(file) },
+            importedAt = json.optLong("importedAt", file.lastModified()),
+            abi = json.optString("abi", "arm64-v8a"),
+            kind = kind,
+            version = json.optString("version").takeUnless { it.isBlank() || it == "null" },
+            commit = json.optString("commit").takeUnless { it.isBlank() || it == "null" },
+            validation = json.optString("validation", validationLabel(kind)),
+        )
+    }.getOrNull()
 
-    private fun isMobileGlLibrary(file: File): Boolean {
-        if (file.length() > 64L * 1024 * 1024) return false
-        val text = runCatching { String(file.readBytes(), Charsets.ISO_8859_1) }.getOrNull() ?: return false
-        if (!text.contains("MobileGL")) return false
-        val hasPost = text.contains("nativeRunDriverPost") || text.contains("MobileGL Driver POST")
-        val hasEgl = text.contains("eglGetDisplay") && text.contains("glGetString")
-        return hasPost || hasEgl
+    private fun legacyMetadata(file: File): ExternalLibrary? = runCatching {
+        val inspection = inspectBinary(file)
+        val kind = classifyExternalLibrary(inspection) ?: ExternalLibraryKind.UNKNOWN
+        ExternalLibrary(
+            name = file.name,
+            file = file,
+            sharedFile = File(sharedRoot, file.name).takeIf { it.isFile },
+            size = file.length(),
+            sha256 = sha256(file),
+            importedAt = file.lastModified(),
+            kind = kind,
+            version = inspection.version,
+            commit = inspection.commit,
+            validation = validationLabel(kind),
+        )
+    }.getOrNull()
+
+    private fun saveMetadata(library: ExternalLibrary) {
+        val out = metadataFile(library.file)
+        val temp = File(out.parentFile, out.name + ".tmp")
+        val json = JSONObject()
+            .put("schemaVersion", 1)
+            .put("name", library.name)
+            .put("sha256", library.sha256)
+            .put("importedAt", library.importedAt)
+            .put("abi", library.abi)
+            .put("kind", library.kind.name)
+            .put("version", library.version ?: JSONObject.NULL)
+            .put("commit", library.commit ?: JSONObject.NULL)
+            .put("validation", library.validation)
+        temp.writeText(json.toString(2))
+        if (!temp.renameTo(out)) {
+            out.writeText(json.toString(2))
+            temp.delete()
+        }
     }
 
-    private fun isArm64Elf(file: File): Boolean {
-        val header = ByteArray(20)
-        val read = file.inputStream().use { it.read(header) }
-        if (read < 20) return false
-        if (header[0] != 0x7F.toByte() || header[1] != 'E'.code.toByte() ||
-            header[2] != 'L'.code.toByte() || header[3] != 'F'.code.toByte()
-        ) return false
-        val is64 = header[4].toInt() == 2
-        val le = header[5].toInt() == 1
-        val machine = (header[18].toInt() and 0xFF) or ((header[19].toInt() and 0xFF) shl 8)
-        return is64 && le && machine == 0xB7
+    private fun metadataFile(file: File): File = File(file.parentFile, file.name + ".json")
+
+    private fun queryDisplayName(uri: Uri): String {
+        val fromProvider = runCatching {
+            context.contentResolver.query(
+                uri,
+                arrayOf(OpenableColumns.DISPLAY_NAME),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0) else null
+            }
+        }.getOrNull()
+        return sanitizeLibraryName(
+            fromProvider?.takeIf { it.isNotBlank() }
+                ?: uri.lastPathSegment?.substringAfterLast('/')
+                ?: "imported.so",
+        )
+    }
+
+    private fun sanitizeLibraryName(name: String): String {
+        val safe = name.replace(Regex("[^A-Za-z0-9._-]"), "_").take(96)
+            .ifBlank { "imported.so" }
+        return if (safe.endsWith(".so", ignoreCase = true)) safe else safe + ".so"
+    }
+
+    private fun validationLabel(kind: ExternalLibraryKind): String =
+        externalLibraryValidationLabel(kind)
+
+    private fun copyLimited(input: InputStream, output: OutputStream, limit: Long) {
+        val buffer = ByteArray(64 * 1024)
+        var total = 0L
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            total += read
+            if (total > limit) error("文件超过 ${limit / 1024 / 1024} MiB")
+            output.write(buffer, 0, read)
+        }
     }
 
     private fun sha256(file: File): String {
@@ -130,29 +272,41 @@ class ExternalLibraryRepository(private val context: Context) {
         }
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
+
+    private companion object {
+        const val MAX_LIBRARY_BYTES = 128L * 1024 * 1024
+    }
 }
 
-/** Best-effort read of the MobileGL version/GIT revision from an imported .so. */
-fun scanMobileGlVersion(file: File): Pair<String?, String?> {
-    val bytes = runCatching { file.readBytes() }.getOrNull() ?: return null to null
-    val text = String(bytes, Charsets.ISO_8859_1)
-    val versions = Regex("MobileGL\\s+([0-9][0-9A-Za-z._+\\-]{0,40})").findAll(text).toList()
-    val commits = Regex("GIT@([0-9a-fA-F]{6,40})").findAll(text).toList()
-    if (versions.isEmpty()) return null to commits.firstOrNull()?.groupValues?.getOrNull(1)
-    // Pick the version string closest to a GIT@ marker: large binaries contain
-    // unrelated "MobileGL <version>" strings in embedded docs/constants.
-    var bestVersion = versions.last()
-    var bestCommit: MatchResult? = commits.firstOrNull()
-    var bestDistance = Int.MAX_VALUE
-    for (version in versions) {
-        for (commit in commits) {
-            val distance = kotlin.math.abs(version.range.first - commit.range.first)
-            if (distance < bestDistance) {
-                bestDistance = distance
-                bestVersion = version
-                bestCommit = commit
-            }
-        }
-    }
-    return bestVersion.groupValues.getOrNull(1) to bestCommit?.groupValues?.getOrNull(1)
+internal fun classifyExternalLibrary(inspection: BinaryInspection): ExternalLibraryKind? = when {
+    inspection.hasSfpewMarker && inspection.hasEglEntryPoints -> ExternalLibraryKind.SFPEW
+    inspection.hasMobileGlMarker &&
+        (inspection.hasDriverPostEntryPoint || inspection.hasEglEntryPoints) ->
+        ExternalLibraryKind.RENDERER
+    else -> null
 }
+
+internal fun externalLibraryValidationLabel(kind: ExternalLibraryKind): String = when (kind) {
+    ExternalLibraryKind.RENDERER -> "AArch64 ELF · MobileGL 渲染器符号校验通过"
+    ExternalLibraryKind.SFPEW -> "AArch64 ELF · SFPEW 符号校验通过"
+    ExternalLibraryKind.UNKNOWN -> "AArch64 ELF · 未识别库类型"
+}
+
+internal fun validateArm64SharedObject(file: File) {
+    val header = ByteArray(64)
+    val read = file.inputStream().use { it.read(header) }
+    if (read < 52) error("不是有效的 ELF 文件")
+    if (header[0] != 0x7F.toByte() || header[1] != 'E'.code.toByte() ||
+        header[2] != 'L'.code.toByte() || header[3] != 'F'.code.toByte()
+    ) error("不是 ELF 文件")
+    if (header[4].toInt() != 2) error("不是 64 位 ELF")
+    if (header[5].toInt() != 1) error("不是小端 ELF")
+    val type = unsignedShortLE(header, 16)
+    if (type != 3) error("不是共享库（ELF type=$type，需要 ET_DYN）")
+    val machine = unsignedShortLE(header, 18)
+    if (machine != 0xB7) error("不是 AArch64 共享库（e_machine=$machine）")
+}
+
+private fun unsignedShortLE(bytes: ByteArray, offset: Int): Int =
+    (bytes[offset].toInt() and 0xFF) or
+        ((bytes[offset + 1].toInt() and 0xFF) shl 8)
