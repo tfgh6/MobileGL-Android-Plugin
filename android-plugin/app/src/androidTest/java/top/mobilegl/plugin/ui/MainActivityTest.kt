@@ -7,6 +7,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -61,7 +62,7 @@ class MainActivityTest {
 
     @Test
     fun deviceSectionOpensDetailSubpageAndReturns() {
-        composeRule.onNodeWithText("查看详细").performScrollTo().performClick()
+        composeRule.onNodeWithTag("device_capabilities_card").performScrollTo().performClick()
         composeRule.onNodeWithText("图形能力").assertIsDisplayed()
 
         composeRule.onNodeWithContentDescription("返回").performClick()

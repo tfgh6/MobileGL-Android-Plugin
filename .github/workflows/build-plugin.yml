@@ -143,6 +143,16 @@ jobs:
           ORG_GRADLE_PROJECT_mobilegl.sfpew: 'true'
         run: gradle --no-daemon -Pmobilegl.prebuiltLibsDir="$GITHUB_WORKSPACE/prebuilt" -Pmobilegl.sfpew=true :app:assembleDebugAndroidTest
 
+      - name: Upload Android test report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-test-report
+          path: |
+            android-plugin/app/build/reports/androidTests/connected/debug/**
+            android-plugin/app/build/outputs/androidTest-results/connected/**
+          if-no-files-found: warn
+
       - name: Build debug APK
         working-directory: android-plugin
         env:
