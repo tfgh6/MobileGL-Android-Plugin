@@ -96,7 +96,7 @@ jobs:
         env:
           ANDROID_AVD_HOME: ${{ runner.temp }}/mobilegl-avd
         run: |
-          sh android-plugin/run-avd-ci.sh create \
+          bash android-plugin/run-avd-ci.sh create \
             --api-level 37.0 \
             --target google_apis_ps16k \
             --arch x86_64 \
@@ -107,7 +107,7 @@ jobs:
         env:
           ANDROID_AVD_HOME: ${{ runner.temp }}/mobilegl-avd
         run: |
-          sh android-plugin/run-avd-ci.sh start \
+          bash android-plugin/run-avd-ci.sh start \
             --avd-name mobilegl-api37-16k \
             --gpu swiftshader_indirect \
             --emulator-log "$RUNNER_TEMP/mobilegl-emulator.log" \
@@ -131,7 +131,7 @@ jobs:
         env:
           ANDROID_AVD_HOME: ${{ runner.temp }}/mobilegl-avd
         run: |
-          sh android-plugin/run-avd-ci.sh stop \
+          bash android-plugin/run-avd-ci.sh stop \
             --avd-name mobilegl-api37-16k \
             --emulator-log "$RUNNER_TEMP/mobilegl-emulator.log" \
             --pid-file "$RUNNER_TEMP/mobilegl-emulator.pid"
