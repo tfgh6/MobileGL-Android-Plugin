@@ -19,7 +19,11 @@ Android API 26, using:
 - Build type: `Release`
 - `MOBILEGL_BUILD_DISAGGREGATED=ON`
 - `MOBILEGL_BUILD_DISAGGREGATED_INPROC=ON`
-- Native targets: `MobileGL`, `MobileGLServer`
+- arm64 `libMobileGL.so` rebuilt by GitHub Actions run `48992670624`, targeting
+  only `MobileGL`.
+- arm64 SHA-256:
+  `a3e8af971b1204aa421455625d4770f692346396221861a501a9d6ef5cf05944`
+- `libMobileGLServer.so` is retained from the earlier companion payload.
 - CMake was given
   `CMAKE_CXX_STANDARD_LIBRARIES=-lc++_static -lc++abi -latomic -lm`
   because the direct NDK legacy toolchain does not inject the C++ runtime when invoked

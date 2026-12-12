@@ -40,6 +40,10 @@ Requirements:
 - `arm64-v8a`.
 - A compatible FCL / ZalithLauncher2 / Pojav-style launcher.
 
+## 特别声明
+
+如果使用此渲染器出现性能问题，请首先尝试降级启动器版本。
+
 Storage access is requested according to the device release:
 
 - Android 11 and newer: the **All files access** special permission is used for

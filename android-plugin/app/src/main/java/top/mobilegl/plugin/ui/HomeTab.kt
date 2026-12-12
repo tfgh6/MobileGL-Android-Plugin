@@ -403,6 +403,10 @@ internal fun HomeTab(
                 onClick = onOpenSettings,
             )
         }
+        Spacer(Modifier.height(12.dp))
+        StaggeredReveal(index = 6) {
+            PerformanceTroubleshootingNotice()
+        }
         Spacer(Modifier.height(20.dp))
     }
 }
@@ -535,6 +539,42 @@ private fun SfpewCompatibilityNotice(
                 color = color,
                 style = MaterialTheme.typography.titleMedium,
             )
+        }
+    }
+}
+
+@Composable
+private fun PerformanceTroubleshootingNotice() {
+    val palette = LocalColorOsPalette.current
+    ColorOsCard(
+        containerColor = palette.warmSoft,
+        shape = RoundedCornerShape(22.dp),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(
+            horizontal = 14.dp,
+            vertical = 12.dp,
+        ),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            ColorOsIconBadge(
+                label = "!",
+                background = palette.warm.copy(alpha = 0.16f),
+                foreground = palette.warm,
+            )
+            Spacer(Modifier.width(11.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = "性能问题特别声明",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = palette.ink,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "如果使用此渲染器出现性能问题，请首先尝试降级启动器版本。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.inkSecondary,
+                )
+            }
         }
     }
 }
