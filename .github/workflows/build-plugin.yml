@@ -119,11 +119,16 @@ jobs:
         env:
           ORG_GRADLE_PROJECT_mobilegl.prebuiltLibsDir: ${{ github.workspace }}/prebuilt
           ORG_GRADLE_PROJECT_mobilegl.sfpew: 'true'
+        # API 37's AndroidX Test interaction code still reflects the removed
+        # InputManager.getInstance() method. Keep the 16 KB lane focused on the
+        # renderer proxy and report-sharing tests; Compose UI tests remain
+        # compiled and are run on a compatible API level.
         run: >-
           gradle --no-daemon
           -Pmobilegl.prebuiltLibsDir="$GITHUB_WORKSPACE/prebuilt"
           -Pmobilegl.sfpew=true
           -Pmobilegl.abis=x86_64
+          -Pandroid.testInstrumentationRunnerArguments.class=top.mobilegl.plugin.renderer.ProxyIntegrationTest,top.mobilegl.plugin.ui.SelfTestReportSharerTest
           :app:connectedDebugAndroidTest
 
       - name: Stop emulator

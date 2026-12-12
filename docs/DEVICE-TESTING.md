@@ -45,3 +45,11 @@ MobileGL: Renderer Name: Magma / Backend Name: Direct (Vulkan)
 Conclusion: transient process/driver cache state, not a code regression. No
 proxy or backend change was made for this observation; leave the shader/texture
 cache untouched unless it reproduces consistently.
+
+## API 37 16 KB instrumentation note
+
+The API 37 `google_apis_ps16k` CI emulator runs the renderer proxy and report-sharing
+tests. Compose `MainActivityTest` cases are still compiled, but their AndroidX Test
+interaction layer reflects `InputManager.getInstance()`, which API 37 no longer exposes.
+Those six framework-level failures are not app assertions. Run the Compose UI suite on
+API 36 until the AndroidX Test dependency is upgraded to a release compatible with API 37.
