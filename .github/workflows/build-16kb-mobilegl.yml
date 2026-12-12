@@ -57,6 +57,8 @@ jobs:
           git -C mobilegl-src rev-parse HEAD
           cd mobilegl-src
           bash scripts/ci/checkout_submodules.sh library
+          cd 3rdparty/glslang
+          python3 update_glslang_sources.py
 
       - name: Configure MobileGL 16 KB build
         run: |
