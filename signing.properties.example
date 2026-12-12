@@ -1,0 +1,6 @@
+# Copy this file to signing.properties for local release builds.
+# Keep both signing.properties and the referenced keystore out of version control.
+storeFile=../keystore.jks
+storePassword=replace-with-store-password
+keyAlias=replace-with-key-alias
+keyPassword=replace-with-key-password

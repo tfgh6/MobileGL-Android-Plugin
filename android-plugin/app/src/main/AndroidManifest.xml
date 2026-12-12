@@ -2,19 +2,20 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <!-- The plugin writes /sdcard/MobileGL/runtime.conf, which the launcher's game process
-         reads when it loads libMobileGL.so. All-files access is optional: without it the UI
-         falls back to a private copy and says so. -->
+         reads when it loads libMobileGL.so. API 30+ uses all-files access; API 26-29 uses
+         the legacy read/write permissions and opts out of scoped storage on Android 10. -->
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
     <uses-permission
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
     <uses-permission
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
-        android:maxSdkVersion="28" />
+        android:maxSdkVersion="29" />
 
     <application
         android:hasCode="true"
         android:enableOnBackInvokedCallback="true"
+        android:requestLegacyExternalStorage="true"
         android:label="${appLabel}"
         android:icon="@mipmap/ic_launcher"
         android:theme="@style/Theme.MobileGLPlugin">
@@ -68,8 +69,8 @@
             android:name="mobilegl_disable_timerquery_title"
             android:resource="@string/mobilegl_disable_timerquery_title" />
         <meta-data
-            android:name="mobilegl_disable_subgroup_title"
-            android:resource="@string/mobilegl_disable_subgroup_title" />
+            android:name="mobilegl_subgroup_emulation_title"
+            android:resource="@string/mobilegl_subgroup_emulation_title" />
         <meta-data
             android:name="mobilegl_r11g11b10f_fallback_title"
             android:resource="@string/mobilegl_r11g11b10f_fallback_title" />
@@ -82,10 +83,6 @@
         <meta-data
             android:name="sfpew_no_multidrawarrays_title"
             android:resource="@string/sfpew_no_multidrawarrays_title" />
-        <meta-data
-            android:name="sfpew_no_list_batch_title"
-            android:resource="@string/sfpew_no_list_batch_title" />
-
         <!-- Legacy FCL / Pojav plugin descriptor (kept for compatibility) -->
         <meta-data
             android:name="fclPlugin"

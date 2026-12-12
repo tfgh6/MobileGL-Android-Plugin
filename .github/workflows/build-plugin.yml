@@ -20,32 +20,130 @@ jobs:
         run: |
           export ANDROID_SDK_ROOT=/usr/local/lib/android/sdk
           export ANDROID_HOME="$ANDROID_SDK_ROOT"
-          SDKMANAGER="$(find "$ANDROID_SDK_ROOT/cmdline-tools" -type f -name sdkmanager | head -n 1)"
+          SDKMANAGER="$(find "$ANDROID_SDK_ROOT/cmdline-tools" -type f -name sdkmanager -print -quit)"
           test -n "$SDKMANAGER"
           yes | "$SDKMANAGER" --licenses >/dev/null || true
-          "$SDKMANAGER" "cmake;3.22.1" "ndk;27.3.13750724"
+          "$SDKMANAGER" \
+            "platforms;android-37.0" \
+            "build-tools;37.0.0" \
+            "cmake;3.22.1" \
+            "ndk;27.3.13750724"
           echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          dirname "$SDKMANAGER" >> "$GITHUB_PATH"
 
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.10.2'
+          gradle-version: '9.6.0'
+
+      - name: Prepare production signing key
+        env:
+          SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          if [ -n "$SIGNING_KEYSTORE_BASE64" ] &&
+             [ -n "$SIGNING_STORE_PASSWORD" ] &&
+             [ -n "$SIGNING_KEY_ALIAS" ] &&
+             [ -n "$SIGNING_KEY_PASSWORD" ]; then
+            printf '%s' "$SIGNING_KEYSTORE_BASE64" | base64 --decode > keystore.jks
+            echo "SIGNING_AVAILABLE=1" >> "$GITHUB_ENV"
+          else
+            echo "SIGNING_AVAILABLE=0" >> "$GITHUB_ENV"
+          fi
 
       - name: Run unit tests
         working-directory: android-plugin
         env:
           ORG_GRADLE_PROJECT_mobilegl.prebuiltLibsDir: ${{ github.workspace }}/prebuilt
           ORG_GRADLE_PROJECT_mobilegl.sfpew: 'true'
-        run: gradle --no-daemon -Pmobilegl.prebuiltLibsDir="$GITHUB_WORKSPACE/prebuilt" -Pmobilegl.sfpew=true :app:testMagmaPluginDebugUnitTest
+        run: gradle --no-daemon -Pmobilegl.prebuiltLibsDir="$GITHUB_WORKSPACE/prebuilt" -Pmobilegl.sfpew=true :app:testDebugUnitTest
+
+      - name: Test native SHA-256 implementation
+        run: |
+          cc android-plugin/app/src/main/cpp/renderer_proxy/sha256_test.c \
+             android-plugin/app/src/main/cpp/renderer_proxy/sha256.c \
+             -Iandroid-plugin/app/src/main/cpp/renderer_proxy \
+             -o /tmp/mobilegl-sha256-test
+          /tmp/mobilegl-sha256-test
+
+      - name: Verify generated renderer proxy trampolines
+        run: |
+          python3 android-plugin/app/src/main/cpp/renderer_proxy/generate_proxy_stubs.py \
+            --architecture arm64-v8a \
+            --symbols android-plugin/app/src/main/cpp/renderer_proxy/proxy_symbols.h \
+            --output /tmp/stubs-arm64.S
+          python3 android-plugin/app/src/main/cpp/renderer_proxy/generate_proxy_stubs.py \
+            --architecture x86_64 \
+            --symbols android-plugin/app/src/main/cpp/renderer_proxy/proxy_symbols.h \
+            --output /tmp/stubs-x86_64.S
+          cmp android-plugin/app/src/main/cpp/renderer_proxy/stubs.S /tmp/stubs-arm64.S
+          cmp android-plugin/app/src/main/cpp/renderer_proxy/stubs_x86_64.S /tmp/stubs-x86_64.S
+
+      - name: Install x86_64 emulator image
+        run: |
+          yes | sdkmanager --licenses >/dev/null
+          sdkmanager "platform-tools" "emulator" \
+            "system-images;android-37.0;google_apis_ps16k;x86_64"
+
+      - name: Enable KVM
+        run: |
+          sudo usermod -aG kvm "$USER"
+          sudo chown "$USER" /dev/kvm
+
+      - name: Create emulator
+        env:
+          ANDROID_AVD_HOME: ${{ runner.temp }}/mobilegl-avd
+        run: |
+          sh android-plugin/run-avd-ci.sh create \
+            --api-level 37.0 \
+            --target google_apis_ps16k \
+            --arch x86_64 \
+            --profile pixel_6 \
+            --avd-name mobilegl-api37-16k
+
+      - name: Start emulator
+        env:
+          ANDROID_AVD_HOME: ${{ runner.temp }}/mobilegl-avd
+        run: |
+          sh android-plugin/run-avd-ci.sh start \
+            --avd-name mobilegl-api37-16k \
+            --gpu swiftshader_indirect \
+            --emulator-log "$RUNNER_TEMP/mobilegl-emulator.log" \
+            --pid-file "$RUNNER_TEMP/mobilegl-emulator.pid" \
+            --boot-timeout 420
+
+      - name: Run Android integration tests
+        working-directory: android-plugin
+        env:
+          ORG_GRADLE_PROJECT_mobilegl.prebuiltLibsDir: ${{ github.workspace }}/prebuilt
+          ORG_GRADLE_PROJECT_mobilegl.sfpew: 'true'
+        run: >-
+          gradle --no-daemon
+          -Pmobilegl.prebuiltLibsDir="$GITHUB_WORKSPACE/prebuilt"
+          -Pmobilegl.sfpew=true
+          -Pmobilegl.abis=x86_64
+          :app:connectedDebugAndroidTest
+
+      - name: Stop emulator
+        if: always()
+        env:
+          ANDROID_AVD_HOME: ${{ runner.temp }}/mobilegl-avd
+        run: |
+          sh android-plugin/run-avd-ci.sh stop \
+            --avd-name mobilegl-api37-16k \
+            --emulator-log "$RUNNER_TEMP/mobilegl-emulator.log" \
+            --pid-file "$RUNNER_TEMP/mobilegl-emulator.pid"
 
       - name: Compile instrumentation tests
         working-directory: android-plugin
         env:
           ORG_GRADLE_PROJECT_mobilegl.prebuiltLibsDir: ${{ github.workspace }}/prebuilt
           ORG_GRADLE_PROJECT_mobilegl.sfpew: 'true'
-        run: gradle --no-daemon -Pmobilegl.prebuiltLibsDir="$GITHUB_WORKSPACE/prebuilt" -Pmobilegl.sfpew=true :app:assembleMagmaPluginDebugAndroidTest
+        run: gradle --no-daemon -Pmobilegl.prebuiltLibsDir="$GITHUB_WORKSPACE/prebuilt" -Pmobilegl.sfpew=true :app:assembleDebugAndroidTest
 
-      - name: Build debug and release APKs
+      - name: Build debug APK
         working-directory: android-plugin
         env:
           ORG_GRADLE_PROJECT_mobilegl.prebuiltLibsDir: ${{ github.workspace }}/prebuilt
@@ -54,10 +152,44 @@ jobs:
           gradle --no-daemon
           -Pmobilegl.prebuiltLibsDir="$GITHUB_WORKSPACE/prebuilt"
           -Pmobilegl.sfpew=true
-          :app:assembleMagmaPluginDebug
-          :app:assembleMagmaPluginRelease
+          :app:assembleDebug
 
-      - name: Verify APK native payloads
+      - name: Build secure release APK
+        if: ${{ env.SIGNING_AVAILABLE == '1' }}
+        working-directory: android-plugin
+        env:
+          ORG_GRADLE_PROJECT_mobilegl.prebuiltLibsDir: ${{ github.workspace }}/prebuilt
+          ORG_GRADLE_PROJECT_mobilegl.sfpew: 'true'
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: >-
+          gradle --no-daemon
+          -Pmobilegl.prebuiltLibsDir="$GITHUB_WORKSPACE/prebuilt"
+          -Pmobilegl.sfpew=true
+          :app:assembleRelease
+
+      - name: Verify production signing certificate
+        if: ${{ env.SIGNING_AVAILABLE == '1' }}
+        env:
+          EXPECTED_CERT_SHA256: ${{ secrets.PRODUCTION_CERT_SHA256 }}
+        run: |
+          APKSIGNER="$(find "$ANDROID_SDK_ROOT/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          test -x "$APKSIGNER"
+          APK="android-plugin/app/build/outputs/apk/release/MobileGL_UI.apk"
+          "$APKSIGNER" verify --verbose "$APK"
+          if "$APKSIGNER" verify --print-certs "$APK" |
+             grep -qi "c8ef5e480ca49aa1ecd4ff0cbee07339a2f8ce49445c58ab665540ed4c6259cc"; then
+            echo "::error::Release APK is signed with the public debug compatibility key"
+            exit 1
+          fi
+          if [ -n "${EXPECTED_CERT_SHA256:-}" ] &&
+             ! "$APKSIGNER" verify --print-certs "$APK" | grep -qi "$EXPECTED_CERT_SHA256"; then
+            echo "::error::Release APK certificate does not match PRODUCTION_CERT_SHA256"
+            exit 1
+          fi
+
+      - name: Run Android lint
         working-directory: android-plugin
         env:
           ORG_GRADLE_PROJECT_mobilegl.prebuiltLibsDir: ${{ github.workspace }}/prebuilt
@@ -66,15 +198,85 @@ jobs:
           gradle --no-daemon
           -Pmobilegl.prebuiltLibsDir="$GITHUB_WORKSPACE/prebuilt"
           -Pmobilegl.sfpew=true
-          :app:verifyMagmaPluginDebugApk
-          :app:verifyMagmaPluginReleaseApk
+          :app:lintDebug
+
+      - name: Verify debug APK native payloads
+        working-directory: android-plugin
+        env:
+          ORG_GRADLE_PROJECT_mobilegl.prebuiltLibsDir: ${{ github.workspace }}/prebuilt
+          ORG_GRADLE_PROJECT_mobilegl.sfpew: 'true'
+        run: >-
+          gradle --no-daemon
+          -Pmobilegl.prebuiltLibsDir="$GITHUB_WORKSPACE/prebuilt"
+          -Pmobilegl.sfpew=true
+          :app:verifyDebugApk
+
+      - name: Verify APK 16 KB ZIP alignment
+        run: |
+          ZIPALIGN="$(find "$ANDROID_SDK_ROOT/build-tools" -type f -name zipalign | sort -V | tail -n 1)"
+          test -x "$ZIPALIGN"
+          apk="android-plugin/app/build/outputs/apk/debug/MobileGL_UI_Debug.apk"
+          test -f "$apk"
+          "$ZIPALIGN" -c -P 16 -v 4 "$apk" >/dev/null
+          if [ "${SIGNING_AVAILABLE:-0}" = "1" ]; then
+            apk="android-plugin/app/build/outputs/apk/release/MobileGL_UI.apk"
+            test -f "$apk"
+            "$ZIPALIGN" -c -P 16 -v 4 "$apk" >/dev/null
+          fi
+
+      - name: Verify secure release APK
+        if: ${{ env.SIGNING_AVAILABLE == '1' }}
+        working-directory: android-plugin
+        env:
+          ORG_GRADLE_PROJECT_mobilegl.prebuiltLibsDir: ${{ github.workspace }}/prebuilt
+          ORG_GRADLE_PROJECT_mobilegl.sfpew: 'true'
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: >-
+          gradle --no-daemon
+          -Pmobilegl.prebuiltLibsDir="$GITHUB_WORKSPACE/prebuilt"
+          -Pmobilegl.sfpew=true
+          :app:verifyReleaseApk
+
+      - name: Verify native ELF alignment
+        env:
+          REQUIRE_ALL_16K: '1'
+        run: |
+          READELF="$ANDROID_SDK_ROOT/ndk/27.3.13750724/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          ARM_PROXY="$(find android-plugin/app/build/intermediates -type f -path '*arm64-v8a*' -name libRendererProxy.so -print -quit)"
+          X86_PROXY="$(find android-plugin/app/build/intermediates -type f -path '*x86_64*' -name libRendererProxy.so -print -quit)"
+          test -n "$ARM_PROXY"
+          test -n "$X86_PROXY"
+          bash android-plugin/scripts/check-native-alignment.sh \
+            "$ARM_PROXY" "$READELF" \
+            prebuilt/arm64-v8a/libMobileGL.so \
+            prebuilt/arm64-v8a/libMobileGLServer.so \
+            prebuilt/arm64-v8a/libSfpew_real.so
+          bash android-plugin/scripts/check-native-alignment.sh \
+            "$X86_PROXY" "$READELF" \
+            prebuilt/x86_64/libMobileGL.so \
+            prebuilt/x86_64/libMobileGLServer.so \
+            prebuilt/x86_64/libSfpew_real.so
 
       - name: Collect debug artifact
         run: |
           mkdir -p dist
-          cp android-plugin/app/build/outputs/apk/magmaPlugin/debug/MobileGL-UI-Debug-v26.0.26-Magma.apk dist/
+          cp android-plugin/app/build/outputs/apk/debug/MobileGL_UI_Debug.apk dist/
 
       - uses: actions/upload-artifact@v4
         with:
-          name: MobileGL-UI-Debug-v26.0.26
+          name: MobileGL_UI_Debug
           path: dist/*.apk
+
+      - name: Collect secure release artifact
+        if: ${{ env.SIGNING_AVAILABLE == '1' }}
+        run: |
+          mkdir -p dist-release
+          cp android-plugin/app/build/outputs/apk/release/MobileGL_UI.apk dist-release/
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ env.SIGNING_AVAILABLE == '1' }}
+        with:
+          name: MobileGL_UI
+          path: dist-release/*.apk

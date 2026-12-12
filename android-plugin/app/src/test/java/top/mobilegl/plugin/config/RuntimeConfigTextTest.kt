@@ -4,6 +4,7 @@ package top.mobilegl.plugin.config
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RuntimeConfigTextTest {
@@ -89,6 +90,7 @@ class RuntimeConfigTextTest {
             MOBILEGL_BACKEND_TYPE=DirectGLES
             RENDERER_MODE=sfpew
             RENDERER_SO=/sdcard/MobileGL/libs/test.so
+            RENDERER_SHA256=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
             MOBILEGL_ESPRYT_USE_ANGLE=1
         """.trimIndent()
 
@@ -98,9 +100,27 @@ class RuntimeConfigTextTest {
         assertEquals(true, merged.sfpewEnabled)
         assertEquals("/sdcard/MobileGL/libs/test.so", merged.activeRendererLibPath)
         assertEquals("/sdcard/MobileGL/libs/test.so", merged.selfTestLibraryPath)
+        assertEquals("a".repeat(64), merged.activeRendererSha256)
         assertEquals("1", merged.env["MOBILEGL_ESPRYT_USE_ANGLE"])
         assertEquals("DirectGLES", merged.env["MOBILEGL_BACKEND_TYPE"])
         assertFalse(merged.env.containsKey("RENDERER_MODE"))
         assertFalse(merged.env.containsKey("RENDERER_SO"))
+        assertFalse(merged.env.containsKey("RENDERER_SHA256"))
+    }
+
+    @Test
+    fun rendersPinnedExternalRendererConfiguration() {
+        val hash = "ABCDEF".repeat(10) + "ABCD"
+        val text = RuntimeConfigText.render(
+            PluginConfig(
+                backend = "DirectVulkan",
+                activeRendererLibPath = "/sdcard/MobileGL/libs/test.so",
+                activeRendererSha256 = hash,
+            ),
+        )
+
+        assertTrue(text.contains("RENDERER_MODE=direct"))
+        assertTrue(text.contains("RENDERER_SO=/sdcard/MobileGL/libs/test.so"))
+        assertTrue(text.contains("RENDERER_SHA256=${hash.lowercase()}"))
     }
 }

@@ -359,7 +359,11 @@ private fun ExternalLibraryCard(
             ColorOsInfoRow("校验", libraryValidationLabel(library.validation))
             ColorOsInfoRow(
                 "共享副本",
-                if (library.gameLoadPath() != null) "可用" else "缺失，启用时将尝试修复",
+                when {
+                    !library.isRenderer() -> "仅校验，不参与启动"
+                    library.gameLoadPath() != null -> "可用"
+                    else -> "缺失，启用时将尝试修复"
+                },
             )
             Spacer(Modifier.height(7.dp))
             Text(
@@ -378,6 +382,7 @@ private fun ExternalLibraryCard(
                     text = when {
                         preparing -> "正在准备…"
                         selected -> "取消启用"
+                        !library.isRenderer() -> "仅支持校验"
                         library.gameLoadPath() == null -> "准备共享副本"
                         else -> "启用"
                     },

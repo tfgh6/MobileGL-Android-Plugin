@@ -15,6 +15,7 @@ class PluginConfigTest {
             activeRendererLibPath = "/sdcard/MobileGL/libs/libMobileGL.so",
             activeRendererVersion = "26.0.9",
             activeRendererCommit = "a1b2c3d",
+            activeRendererSha256 = "a".repeat(64),
             env = linkedMapOf(
                 "MOBILEGL_BACKEND_TYPE" to "DirectGLES",
                 "MOBILEGL_ESPRYT_USE_ANGLE" to "1",
@@ -34,6 +35,7 @@ class PluginConfigTest {
         assertNull(parsed.activeRendererLibPath)
         assertNull(parsed.activeRendererVersion)
         assertNull(parsed.activeRendererCommit)
+        assertNull(parsed.activeRendererSha256)
     }
 
     @Test

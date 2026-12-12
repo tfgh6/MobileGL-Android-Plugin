@@ -63,7 +63,7 @@ internal fun ConfigScreen(
             context.getString(R.string.mobilegl_default_backend),
         )
     }
-    fun readLatest(): String = if (writer.hasAllFilesAccess()) {
+    fun readLatest(): String = if (writer.hasSharedStorageAccess()) {
         writer.readShared() ?: writer.readPrivate() ?: defaultConfig
     } else {
         writer.readPrivate() ?: writer.readShared() ?: defaultConfig

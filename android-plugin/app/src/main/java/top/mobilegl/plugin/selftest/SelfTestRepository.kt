@@ -19,6 +19,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import top.mobilegl.plugin.config.PluginConfig
 import java.io.File
+import java.security.MessageDigest
 import kotlin.coroutines.resume
 
 data class CheckItem(
@@ -65,6 +66,13 @@ data class SelfTestResult(
     val backends: List<BackendReport>,
     val rawJson: String,
     val finishedAt: Long,
+    val identity: SelfTestIdentity? = null,
+)
+
+data class SelfTestIdentity(
+    val libraryPath: String?,
+    val librarySha256: String?,
+    val configFingerprint: String,
 )
 
 data class MobileGlBuildInfo(
@@ -101,43 +109,49 @@ fun extractMobileGlBuildInfo(result: SelfTestResult): MobileGlBuildInfo {
 class SelfTestRepository(private val context: Context) {
     private val dir = File(context.filesDir, "plugin")
     private val lastReport = File(dir, "last-post.json")
+    private val lastReportMetadata = File(dir, "last-post.meta.json")
     private val runMutex = Mutex()
 
     @Volatile
     private var cached: SelfTestResult? = null
 
-    fun cached(): SelfTestResult? = cached ?: loadLast()
+    suspend fun cachedFor(
+        config: PluginConfig,
+        libraryPath: String? = null,
+    ): SelfTestResult? = withContext(Dispatchers.IO) {
+        val identity = buildIdentity(config, libraryPath)
+        val stored = cached ?: loadLast()
+        stored?.takeIf { it.identity == identity }
+    }
 
     suspend fun run(config: PluginConfig, libraryPath: String? = null): SelfTestResult =
         withContext(Dispatchers.IO) {
             runMutex.withLock {
+                val identity = buildIdentity(config, libraryPath)
                 val raw = try {
                     withTimeout(SELF_TEST_TIMEOUT_MS) {
                         runInWorker(config, libraryPath)
                     }
                 } catch (timeout: TimeoutCancellationException) {
-                    return@withLock SelfTestResult(
-                        ok = false,
-                        error = timeout.message ?: "driver POST timed out",
-                        backends = emptyList(),
-                        rawJson = "",
-                        finishedAt = System.currentTimeMillis(),
+                    return@withLock failureResult(
+                        timeout.message ?: "driver POST timed out",
+                        identity,
                     )
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (failure: Throwable) {
-                    return@withLock SelfTestResult(
-                        ok = false,
-                        error = failure.message ?: failure.toString(),
-                        backends = emptyList(),
-                        rawJson = "",
-                        finishedAt = System.currentTimeMillis(),
+                    return@withLock failureResult(
+                        failure.message ?: failure.toString(),
+                        identity,
                     )
                 }
                 val parsed = parse(raw)
-                val result = parsed.copy(finishedAt = System.currentTimeMillis())
+                val result = parsed.copy(
+                    finishedAt = System.currentTimeMillis(),
+                    identity = identity,
+                )
                 cached = result
-                save(raw)
+                save(result)
                 result
             }
         }
@@ -193,24 +207,112 @@ class SelfTestRepository(private val context: Context) {
             }
         }
 
-    fun rawShareText(): String = cached()?.rawJson ?: ""
-
     private fun loadLast(): SelfTestResult? {
-        if (!lastReport.isFile) return null
-        return runCatching { parse(lastReport.readText()).copy(finishedAt = lastReport.lastModified()) }.getOrNull()
+        if (!lastReport.isFile || !lastReportMetadata.isFile) return null
+        return runCatching {
+            val metadata = JSONObject(lastReportMetadata.readText())
+            val storedRaw = lastReport.readText()
+            if (metadata.optString("rawSha256") != sha256Text(storedRaw)) return null
+            val identity = SelfTestIdentity(
+                libraryPath = metadata.optString("libraryPath").takeUnless {
+                    it.isBlank() || it == "null"
+                },
+                librarySha256 = metadata.optString("librarySha256").takeUnless {
+                    it.isBlank() || it == "null"
+                },
+                configFingerprint = metadata.getString("configFingerprint"),
+            )
+            parse(storedRaw).copy(
+                finishedAt = metadata.optLong("finishedAt", lastReport.lastModified()),
+                identity = identity,
+            )
+        }.getOrNull()
     }
 
-    private fun save(raw: String) {
+    private fun failureResult(message: String, identity: SelfTestIdentity): SelfTestResult {
+        val raw = JSONObject().put("error", message).toString()
+        val result = SelfTestResult(
+            ok = false,
+            error = message,
+            backends = emptyList(),
+            rawJson = raw,
+            finishedAt = System.currentTimeMillis(),
+            identity = identity,
+        )
+        cached = result
+        clearSavedReport()
+        return result
+    }
+
+    private fun clearSavedReport() {
+        lastReport.delete()
+        lastReportMetadata.delete()
+        File(dir, "last-post.json.tmp").delete()
+        File(dir, "last-post.meta.json.tmp").delete()
+    }
+
+    private fun save(result: SelfTestResult) {
         runCatching {
             dir.mkdirs()
+            val raw = result.rawJson.ifBlank {
+                JSONObject().put("error", result.error ?: "driver POST returned no report").toString()
+            }
             val tmp = File(dir, "last-post.json.tmp")
             tmp.writeText(raw)
             if (!tmp.renameTo(lastReport)) {
                 lastReport.writeText(raw)
                 tmp.delete()
             }
+            val identity = result.identity ?: return@runCatching
+            val metadata = JSONObject()
+                .put("schemaVersion", 1)
+                .put("finishedAt", result.finishedAt)
+                .put("rawSha256", sha256Text(raw))
+                .put("libraryPath", identity.libraryPath ?: JSONObject.NULL)
+                .put("librarySha256", identity.librarySha256 ?: JSONObject.NULL)
+                .put("configFingerprint", identity.configFingerprint)
+            val metadataTmp = File(dir, "last-post.meta.json.tmp")
+            metadataTmp.writeText(metadata.toString(2))
+            if (!metadataTmp.renameTo(lastReportMetadata)) {
+                lastReportMetadata.writeText(metadata.toString(2))
+                metadataTmp.delete()
+            }
         }
     }
+
+    private fun buildIdentity(
+        config: PluginConfig,
+        libraryPath: String?,
+    ): SelfTestIdentity {
+        val normalizedPath = libraryPath?.takeIf { it.isNotBlank() }
+        return SelfTestIdentity(
+            libraryPath = normalizedPath,
+            librarySha256 = normalizedPath?.let(::sha256OrNull),
+            configFingerprint = selfTestConfigFingerprint(config),
+        )
+    }
+
+    private fun sha256OrNull(path: String): String? = runCatching {
+        sha256File(File(path))
+    }.getOrNull()
+
+    private fun sha256File(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                if (read > 0) digest.update(buffer, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private fun sha256Text(text: String): String =
+        MessageDigest.getInstance("SHA-256")
+            .digest(text.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
 
     private fun parse(raw: String): SelfTestResult {
         val root = runCatching { JSONObject(raw) }.getOrElse {
@@ -325,6 +427,21 @@ class SelfTestRepository(private val context: Context) {
     }
 
     private companion object {
-        const val SELF_TEST_TIMEOUT_MS = 120_000L
+        const val SELF_TEST_TIMEOUT_MS = 500_000L
     }
+}
+
+internal fun selfTestConfigFingerprint(config: PluginConfig): String {
+    val canonical = buildString {
+        append("backend=").append(config.backend).append('\u001E')
+        append("sfpew=").append(config.sfpewEnabled).append('\u001E')
+        append("renderer=").append(config.activeRendererLibPath.orEmpty()).append('\u001E')
+        append("renderer_sha256=").append(config.activeRendererSha256.orEmpty()).append('\u001E')
+        config.env.toSortedMap().forEach { (key, value) ->
+            append("env:").append(key).append('=').append(value).append('\u001E')
+        }
+    }
+    return MessageDigest.getInstance("SHA-256")
+        .digest(canonical.toByteArray(Charsets.UTF_8))
+        .joinToString("") { "%02x".format(it) }
 }

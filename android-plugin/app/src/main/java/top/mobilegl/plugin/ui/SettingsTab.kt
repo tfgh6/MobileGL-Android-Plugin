@@ -185,8 +185,12 @@ internal fun SettingsTab(
                 if (!AllFilesAccess.isGranted(context)) {
                     add {
                         KernelSuListItem(
-                            title = "授予“所有文件访问权限”",
-                            summary = "写共享配置，让启动器读取",
+                            title = "授予共享存储访问权限",
+                            summary = if (android.os.Build.VERSION.SDK_INT >= 30) {
+                                "打开“所有文件访问”页面，让启动器读取配置"
+                            } else {
+                                "请求旧版 Android 所需的存储权限"
+                            },
                             badge = "KEY",
                             badgeBackground = palette.warmSoft,
                             badgeForeground = palette.warm,

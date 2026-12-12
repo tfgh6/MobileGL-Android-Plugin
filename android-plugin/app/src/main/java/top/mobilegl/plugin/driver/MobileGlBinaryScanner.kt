@@ -6,6 +6,8 @@ import java.io.InputStream
 
 private const val SCAN_CHUNK_BYTES = 256 * 1024
 private const val SCAN_OVERLAP_BYTES = 1024
+private const val MAX_BUILD_METADATA_MATCHES = 256
+private const val MAX_BUILD_METADATA_DISTANCE = 1024L
 
 private val VERSION_REGEX =
     Regex("MobileGL\\s+v?([0-9][0-9A-Za-z._+\\-]{0,40})")
@@ -48,10 +50,14 @@ internal fun inspectBinary(input: InputStream): BinaryInspection {
         if (text.contains("SimpleFPE") || text.contains("SFPEW")) hasSfpewMarker = true
 
         VERSION_REGEX.findAll(text).forEach { match ->
-            match.groups[1]?.value?.let { versions[offset + match.range.first] = it }
+            match.groups[1]?.value?.let {
+                recordBoundedMatch(versions, offset + match.range.first, it)
+            }
         }
         COMMIT_REGEX.findAll(text).forEach { match ->
-            match.groups[1]?.value?.let { commits[offset + match.range.first] = it }
+            match.groups[1]?.value?.let {
+                recordBoundedMatch(commits, offset + match.range.first, it)
+            }
         }
     }
 
@@ -89,20 +95,42 @@ private fun nearestBuildMetadata(
 ): Pair<String?, String?> {
     if (versions.isEmpty()) return null to commits.entries.firstOrNull()?.value
 
-    var bestVersion = versions.entries.last()
+    val bestVersion = versions.entries.last()
+    val followingCommit = commits.entries
+        .asSequence()
+        .filter { commit ->
+            commit.key >= bestVersion.key &&
+                commit.key - bestVersion.key <= MAX_BUILD_METADATA_DISTANCE
+        }
+        .minByOrNull { it.key }
+    if (followingCommit != null) return bestVersion.value to followingCommit.value
+
     var bestCommit = commits.entries.firstOrNull()
     var bestDistance = Long.MAX_VALUE
-    for (version in versions) {
-        for (commit in commits) {
-            val distance = kotlin.math.abs(version.key - commit.key)
-            if (distance < bestDistance) {
-                bestDistance = distance
-                bestVersion = version
-                bestCommit = commit
-            }
+    for (commit in commits) {
+        val distance = kotlin.math.abs(bestVersion.key - commit.key)
+        if (distance < bestDistance) {
+            bestDistance = distance
+            bestCommit = commit
         }
     }
     return bestVersion.value to bestCommit?.value
+}
+
+/**
+ * Keeps only the most recent candidates. Normal binaries contain a handful of build
+ * markers; the cap prevents a crafted file from turning the nearest-pair search into an
+ * unbounded memory/time sink.
+ */
+private fun recordBoundedMatch(
+    matches: LinkedHashMap<Long, String>,
+    offset: Long,
+    value: String,
+) {
+    matches[offset] = value
+    while (matches.size > MAX_BUILD_METADATA_MATCHES) {
+        matches.remove(matches.keys.first())
+    }
 }
 
 private inline fun forEachTextWindow(

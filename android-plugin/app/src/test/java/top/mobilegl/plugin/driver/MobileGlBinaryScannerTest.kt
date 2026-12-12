@@ -41,6 +41,22 @@ class MobileGlBinaryScannerTest {
         assertEquals("bbbbbb", commit)
     }
 
+    @Test(timeout = 2_000)
+    fun capsRepeatedBuildMetadataCandidates() {
+        val text = buildString {
+            repeat(5_000) {
+                append("MobileGL 1.2.3 x GIT@aaaaaa\n")
+            }
+            append("MobileGL 26.12-dev GIT@7a04609")
+        }
+
+        val (version, commit) =
+            scanMobileGlVersion(ByteArrayInputStream(text.toByteArray(Charsets.ISO_8859_1)))
+
+        assertEquals("26.12-dev", version)
+        assertEquals("7a04609", commit)
+    }
+
     @Test
     fun reportsACommitWhenNoVersionStringExists() {
         val (version, commit) = scanMobileGlVersion(

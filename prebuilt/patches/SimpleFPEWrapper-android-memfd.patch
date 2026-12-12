@@ -1,0 +1,40 @@
+diff --git a/SimpleFPEWrapper/backend/loader.cpp b/SimpleFPEWrapper/backend/loader.cpp
+index 3156750..dd59850 100644
+--- a/SimpleFPEWrapper/backend/loader.cpp
++++ b/SimpleFPEWrapper/backend/loader.cpp
+@@ -10,8 +10,12 @@
+ #include "../perf_backend.h"
+ #include "../log.h"
+ #include <dlfcn.h>
++#include <cstdlib>
+ #include <cstring>
+ #include <vector>
++#ifdef __ANDROID__
++#include <android/dlext.h>
++#endif
+ 
+ namespace SFPEW::Utils::BackendLoader {
+     static void* OpenLib(const std::vector<std::string>& names) {
+@@ -27,6 +31,22 @@ namespace SFPEW::Utils::BackendLoader {
+         for (const auto& prefix : LibPathPrefixes) {
+             for (const auto& name : names) {
+                 std::string path_name = prefix + name;
++#ifdef __ANDROID__
++                static constexpr const char fd_prefix[] = "/proc/self/fd/";
++                if (path_name.rfind(fd_prefix, 0) == 0) {
++                    char* end = nullptr;
++                    const long fd = std::strtol(path_name.c_str() + sizeof(fd_prefix) - 1, &end, 10);
++                    if (end != path_name.c_str() + sizeof(fd_prefix) - 1 && fd >= 0) {
++                        android_dlextinfo info = {
++                            .flags = ANDROID_DLEXT_USE_LIBRARY_FD,
++                            .library_fd = static_cast<int>(fd),
++                        };
++                        if ((lib = android_dlopen_ext(name.c_str(), flags, &info))) {
++                            return lib;
++                        }
++                    }
++                }
++#endif
+                 if ((lib = dlopen(path_name.c_str(), flags))) {
+                     return lib;
+                 }

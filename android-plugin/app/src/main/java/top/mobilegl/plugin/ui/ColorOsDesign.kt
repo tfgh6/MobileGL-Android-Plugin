@@ -555,6 +555,7 @@ internal fun ColorOsInfoRow(
     label: String,
     value: String,
     modifier: Modifier = Modifier,
+    maxLines: Int = Int.MAX_VALUE,
 ) {
     val palette = LocalColorOsPalette.current
     Row(
@@ -574,6 +575,8 @@ internal fun ColorOsInfoRow(
             modifier = Modifier.weight(1f),
             style = MaterialTheme.typography.bodyMedium,
             color = palette.ink,
+            maxLines = maxLines,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }

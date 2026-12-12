@@ -1,0 +1,173 @@
+name: Build 16 KB MobileGL Debug
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  MOBILEGL_REPOSITORY: https://github.com/MobileGL-Dev/MobileGL.git
+  MOBILEGL_COMMIT: 7a04609972a2886a55eab98e358f738dc37706ef
+  ANDROID_NDK_VERSION: 27.3.13750724
+  ANDROID_CMAKE_VERSION: 3.22.1
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+
+    steps:
+      - name: Check out plugin repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install Android build dependencies
+        run: |
+          export ANDROID_SDK_ROOT=/usr/local/lib/android/sdk
+          export ANDROID_HOME="$ANDROID_SDK_ROOT"
+          SDKMANAGER="$(find "$ANDROID_SDK_ROOT/cmdline-tools" -type f -name sdkmanager -print -quit)"
+          test -n "$SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" \
+            "platforms;android-37.0" \
+            "build-tools;37.0.0" \
+            "cmake;${ANDROID_CMAKE_VERSION}" \
+            "ndk;${ANDROID_NDK_VERSION}"
+          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          dirname "$SDKMANAGER" >> "$GITHUB_PATH"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.6.0'
+
+      - name: Fetch pinned official MobileGL source
+        run: |
+          git clone --filter=blob:none --no-checkout "$MOBILEGL_REPOSITORY" mobilegl-src
+          git -C mobilegl-src checkout --detach "$MOBILEGL_COMMIT"
+          git -C mobilegl-src rev-parse HEAD
+          cd mobilegl-src
+          bash scripts/ci/checkout_submodules.sh library
+
+      - name: Configure MobileGL 16 KB build
+        run: |
+          SDK_CMAKE="$ANDROID_SDK_ROOT/cmake/${ANDROID_CMAKE_VERSION}/bin/cmake"
+          SDK_NINJA="$ANDROID_SDK_ROOT/cmake/${ANDROID_CMAKE_VERSION}/bin/ninja"
+          NDK_TOOLCHAIN="$ANDROID_SDK_ROOT/ndk/${ANDROID_NDK_VERSION}/build/cmake/android.toolchain.cmake"
+          test -x "$SDK_CMAKE"
+          test -x "$SDK_NINJA"
+          test -f "$NDK_TOOLCHAIN"
+          "$SDK_CMAKE" \
+            -S mobilegl-src \
+            -B mobilegl-16kb-build \
+            -G Ninja \
+            -DCMAKE_MAKE_PROGRAM="$SDK_NINJA" \
+            -DCMAKE_TOOLCHAIN_FILE="$NDK_TOOLCHAIN" \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM=android-26 \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DMOBILEGL_BUILD_DISAGGREGATED=ON \
+            -DMOBILEGL_BUILD_DISAGGREGATED_INPROC=ON \
+            -DMOBILEGL_ENABLE_LTO=OFF \
+            -DMOBILEGL_LOG_ACTIVE_LEVEL=MOBILEGL_LOG_LEVEL_INFO \
+            -DMOBILEGL_BUILD_TEST=OFF \
+            -DMOBILEGL_BUILD_BENCHMARK=OFF \
+            -DMOBILEGL_BUILD_INTEGRATION_TEST=OFF \
+            -DCMAKE_CXX_STANDARD_LIBRARIES="-lc++_static -lc++abi -latomic -lm" \
+            -DCMAKE_SHARED_LINKER_FLAGS="-Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384" \
+            -DCMAKE_EXE_LINKER_FLAGS="-Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384"
+
+      - name: Build only libMobileGL.so
+        run: |
+          SDK_CMAKE="$ANDROID_SDK_ROOT/cmake/${ANDROID_CMAKE_VERSION}/bin/cmake"
+          "$SDK_CMAKE" --build mobilegl-16kb-build --target MobileGL --parallel "$(nproc)"
+
+      - name: Strip and verify rebuilt MobileGL
+        run: |
+          NDK_BIN="$ANDROID_SDK_ROOT/ndk/${ANDROID_NDK_VERSION}/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          mkdir -p rebuilt
+          cp mobilegl-16kb-build/libMobileGL.so rebuilt/libMobileGL.so
+          "$NDK_BIN/llvm-strip" --strip-all rebuilt/libMobileGL.so
+          "$NDK_BIN/llvm-readelf" -lW rebuilt/libMobileGL.so | awk '$1 == "LOAD" { print }'
+          MAX_ALIGN="$("$NDK_BIN/llvm-readelf" -lW rebuilt/libMobileGL.so | awk '$1 == "LOAD" { print $NF }' | sort -n | tail -n 1)"
+          test "$MAX_ALIGN" = "0x4000"
+          sha256sum rebuilt/libMobileGL.so
+
+      - name: Install rebuilt MobileGL into latest debug payload
+        run: |
+          cp rebuilt/libMobileGL.so prebuilt/arm64-v8a/libMobileGL.so
+
+          ARM_PROXY="$(find android-plugin/app/build/intermediates -type f -path '*arm64-v8a*' -name libRendererProxy.so -print -quit 2>/dev/null || true)"
+          if [ -n "$ARM_PROXY" ]; then
+            bash android-plugin/scripts/check-native-alignment.sh \
+              "$ARM_PROXY" \
+              "$ANDROID_SDK_ROOT/ndk/${ANDROID_NDK_VERSION}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" \
+              prebuilt/arm64-v8a/libMobileGL.so \
+              prebuilt/arm64-v8a/libMobileGLServer.so \
+              prebuilt/arm64-v8a/libSfpew_real.so
+          fi
+
+      - name: Build latest Debug APK
+        working-directory: android-plugin
+        env:
+          ORG_GRADLE_PROJECT_mobilegl.prebuiltLibsDir: ${{ github.workspace }}/prebuilt
+          ORG_GRADLE_PROJECT_mobilegl.sfpew: 'true'
+        run: >-
+          gradle --no-daemon
+          -Pmobilegl.prebuiltLibsDir="$GITHUB_WORKSPACE/prebuilt"
+          -Pmobilegl.sfpew=true
+          :app:testDebugUnitTest
+          :app:assembleDebug
+          :app:verifyDebugApk
+
+      - name: Verify APK and native alignment
+        run: |
+          APK="android-plugin/app/build/outputs/apk/debug/MobileGL_UI_Debug.apk"
+          test -f "$APK"
+          AAPT="$(find "$ANDROID_SDK_ROOT/build-tools" -type f -name aapt | sort -V | tail -n 1)"
+          APKSIGNER="$(find "$ANDROID_SDK_ROOT/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          ZIPALIGN="$(find "$ANDROID_SDK_ROOT/build-tools" -type f -name zipalign | sort -V | tail -n 1)"
+          READELF="$ANDROID_SDK_ROOT/ndk/${ANDROID_NDK_VERSION}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          ARM_PROXY="$(find android-plugin/app/build/intermediates -type f -path '*arm64-v8a*' -name libRendererProxy.so -print -quit)"
+          test -n "$ARM_PROXY"
+          "$AAPT" dump badging "$APK" | head -n 1
+          "$APKSIGNER" verify --print-certs "$APK"
+          "$ZIPALIGN" -c -P 16 -v 4 "$APK" >/dev/null
+          REQUIRE_ALL_16K=1 bash android-plugin/scripts/check-native-alignment.sh \
+            "$ARM_PROXY" "$READELF" \
+            rebuilt/libMobileGL.so \
+            prebuilt/arm64-v8a/libMobileGLServer.so \
+            prebuilt/arm64-v8a/libSfpew_real.so
+
+      - name: Collect artifacts
+        run: |
+          mkdir -p dist-16kb
+          cp android-plugin/app/build/outputs/apk/debug/MobileGL_UI_Debug.apk \
+            dist-16kb/MobileGL_UI_Debug_16KB.apk
+          cp rebuilt/libMobileGL.so dist-16kb/libMobileGL.so
+          sha256sum dist-16kb/* > dist-16kb/SHA256SUMS.txt
+          cat dist-16kb/SHA256SUMS.txt
+          {
+            echo "MobileGL commit: $MOBILEGL_COMMIT"
+            echo "NDK: $ANDROID_NDK_VERSION"
+            echo "CMake: $ANDROID_CMAKE_VERSION"
+            echo "ABI: arm64-v8a"
+            echo "Android platform: 26"
+            echo "Build type: Release"
+            echo "LTO: OFF"
+            echo "ELF alignment: 16384"
+            echo "Rebuilt target: MobileGL only"
+          } > dist-16kb/BUILD-INFO.txt
+
+      - name: Upload 16 KB Debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: MobileGL_UI_Debug_16KB
+          path: dist-16kb/*
+          if-no-files-found: error

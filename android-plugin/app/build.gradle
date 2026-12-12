@@ -1,6 +1,5 @@
 plugins {
     id 'com.android.application'
-    id 'org.jetbrains.kotlin.android'
     id 'org.jetbrains.kotlin.plugin.compose'
 }
 
@@ -53,15 +52,31 @@ def mobileGlEnvString = { backendType ->
     }
     env.collect { key, value -> "${key}=${value}" }.join(':')
 }
-def signingStoreFile = file('../keystore.jks')
-def signingStorePassword = System.getenv('SIGNING_STORE_PASSWORD')
-def signingKeyAlias = System.getenv('SIGNING_KEY_ALIAS')
-def signingKeyPassword = System.getenv('SIGNING_KEY_PASSWORD')
+def signingPropertiesFile = file('../signing.properties')
+def signingProperties = new Properties()
+if (signingPropertiesFile.isFile()) {
+    signingPropertiesFile.withInputStream { signingProperties.load(it) }
+}
+def configuredSigningStore = signingProperties.getProperty('storeFile')
+def signingStoreFile = configuredSigningStore
+        ? rootProject.file(configuredSigningStore)
+        : file('../keystore.jks')
+def signingStorePassword =
+        System.getenv('SIGNING_STORE_PASSWORD') ?: signingProperties.getProperty('storePassword')
+def signingKeyAlias =
+        System.getenv('SIGNING_KEY_ALIAS') ?: signingProperties.getProperty('keyAlias')
+def signingKeyPassword =
+        System.getenv('SIGNING_KEY_PASSWORD') ?: signingProperties.getProperty('keyPassword')
 def releaseSigningReady = signingStoreFile.exists()
         && signingStorePassword
         && signingKeyAlias
         && signingKeyPassword
+def compatibilityReleaseSigning =
+        (findProperty('mobilegl.allowCompatibilitySigning') ?: 'false').toString().toBoolean()
+def fixedDebugKeystore = file('../debug.keystore')
 def debuggableRelease = (findProperty('mobilegl.debuggableRelease') ?: 'false').toString().toBoolean()
+def mobileGlVersionCode = 26070029
+def mobileGlVersionName = '26.0.28'
 def mobileGlCmakeCompilerLauncher = {
     (findProperty('mobilegl.cmakeCompilerLauncher') ?: System.getenv('MOBILEGL_CMAKE_COMPILER_LAUNCHER') ?: '').toString().trim()
 }
@@ -99,13 +114,6 @@ if (mobileGlPrebuiltLibsDirFile != null) {
                 )
             }
         }
-    }
-    def unsupportedProxyAbis = mobileGlAbiFilters().findAll { it != 'arm64-v8a' }
-    if (!unsupportedProxyAbis.isEmpty()) {
-        throw new GradleException(
-                "RendererProxy currently supports only arm64-v8a; unsupported ABI(s): " +
-                        unsupportedProxyAbis.join(', ')
-        )
     }
 }
 
@@ -179,36 +187,6 @@ def mobileGlRendererConfig = { String backendType ->
     ]
     groovy.json.JsonOutput.toJson(config).replace('"', '\\"')
 }
-
-// Calendar versioning: major = two-digit year, minor = month. The build
-// identifier is the short commit hash, giving version names like 26.07.4e558ee.
-def mobileGlVersionMajor = 26
-def mobileGlVersionMinor = 7
-def mobileGlGitShortHash = {
-    try {
-        def proc = ['git', 'rev-parse', '--short=7', 'HEAD'].execute(null, rootDir)
-        proc.waitFor()
-        def hash = proc.in.text.trim()
-        (proc.exitValue() == 0 && hash) ? hash : 'nogit'
-    } catch (Exception ignored) {
-        'nogit'
-    }
-}()
-// Monthly revision: commits reachable from HEAD since the start of the
-// version's month. Multiple releases in one month (calendar versioning ships
-// several per month) each get a strictly larger versionCode; a new month
-// bumps the minor and dwarfs any reset via the *10000 weight.
-def mobileGlMonthlyRevision = {
-    try {
-        def since = String.format('%d-%02d-01T00:00:00', 2000 + mobileGlVersionMajor, mobileGlVersionMinor)
-        def proc = ['git', 'rev-list', '--count', "--since=${since}", 'HEAD'].execute(null, rootDir)
-        proc.waitFor()
-        def n = proc.in.text.trim()
-        (proc.exitValue() == 0 && n) ? n.toInteger() : 0
-    } catch (Exception ignored) {
-        0
-    }
-}()
 
 def generatedConfigDir = layout.buildDirectory
         .dir('generated/source/configSchema')
@@ -310,34 +288,43 @@ $normalEnv
 
 android {
     namespace 'top.mobilegl.plugin'
-    compileSdk 34
+    compileSdk 37
+    buildToolsVersion '37.0.0'
     ndkVersion '27.3.13750724'
 
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
-    kotlinOptions {
-        jvmTarget = '17'
-    }
     buildFeatures {
         compose true
         buildConfig true
+        resValues true
     }
     defaultConfig {
+        applicationId 'top.mobilegl.plugin.ui'
         buildConfigField 'boolean', 'SFPEW_BUNDLED', mobileGlUseSfpew.toString()
+        def env = mobileGlEnvString('DirectVulkan')
+        resValue 'string', 'mobilegl_default_backend', 'DirectVulkan'
+        resValue 'string', 'config', mobileGlRendererConfig('DirectVulkan')
+        manifestPlaceholders = [
+                appLabel: 'MobileGL_UI',
+                des     : '来自 MobileGL_UI',
+                renderer: !mobileGlPrebuiltLibsDir.isEmpty() ? mobileGlRendererDisplayName('DirectVulkan') + ':libRendererProxy.so:/libRendererProxy.so' : (mobileGlUseSfpew ? mobileGlRendererDisplayName('DirectVulkan') + ':libSimpleFPEWrapper.so:/libSimpleFPEWrapper.so' : mobileGlRendererDisplayName('DirectVulkan') + ':libMobileGL.so:/libMobileGL.so'),
+                minMCVer: mobileGlMinMCVer ?: '',
+                maxMCVer: mobileGlMaxMCVer ?: '',
+                boatEnv : env,
+                pojavEnv: env,
+        ]
     }
 
     defaultConfig {
         minSdk 26
-        targetSdk 34
+        targetSdk 37
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
-        // year*1_000_000 + month*10_000 + monthly revision keeps versionCode
-        // strictly increasing across releases (monotonic within a month and
-        // across month/year rollovers), so every build is an installable
-        // upgrade. Max ~99_129999, well under Android's 2_100_000_000 ceiling.
-        versionCode 26070027
-        versionName '26.0.26'
+        // Keep versionCode strictly increasing for every distributed build.
+        versionCode mobileGlVersionCode
+        versionName mobileGlVersionName
 
         ndk {
             def abiFiltersOverride = mobileGlAbiFilters()
@@ -356,54 +343,6 @@ android {
         }
     }
 
-    flavorDimensions 'backend', 'profile'
-
-    productFlavors {
-        espryt {
-            dimension 'backend'
-            applicationId 'top.mobilegl.plugin.espryt'
-            def env = mobileGlEnvString('DirectGLES')
-            resValue 'string', 'mobilegl_default_backend', 'DirectGLES'
-            resValue 'string', 'config', mobileGlRendererConfig('DirectGLES')
-            manifestPlaceholders = [
-                    appLabel: 'MobileGL_UI',
-                    des     : '来自 MobileGL_UI',
-                    renderer: !mobileGlPrebuiltLibsDir.isEmpty() ? mobileGlRendererDisplayName('DirectGLES') + ':libRendererProxy.so:/libRendererProxy.so' : (mobileGlUseSfpew ? mobileGlRendererDisplayName('DirectGLES') + ':libSimpleFPEWrapper.so:/libSimpleFPEWrapper.so' : mobileGlRendererDisplayName('DirectGLES') + ':libMobileGL.so:/libMobileGL.so'),
-                    minMCVer: mobileGlMinMCVer ?: '',
-                    maxMCVer: mobileGlMaxMCVer ?: '',
-                    boatEnv : env,
-                    pojavEnv: env,
-            ]
-        }
-        magma {
-            dimension 'backend'
-            applicationId 'top.mobilegl.plugin.magma'
-            def env = mobileGlEnvString('DirectVulkan')
-            resValue 'string', 'mobilegl_default_backend', 'DirectVulkan'
-            resValue 'string', 'config', mobileGlRendererConfig('DirectVulkan')
-            manifestPlaceholders = [
-                    appLabel: 'MobileGL_UI',
-                    des     : '来自 MobileGL_UI',
-                    renderer: !mobileGlPrebuiltLibsDir.isEmpty() ? mobileGlRendererDisplayName('DirectVulkan') + ':libRendererProxy.so:/libRendererProxy.so' : (mobileGlUseSfpew ? mobileGlRendererDisplayName('DirectVulkan') + ':libSimpleFPEWrapper.so:/libSimpleFPEWrapper.so' : mobileGlRendererDisplayName('DirectVulkan') + ':libMobileGL.so:/libMobileGL.so'),
-                    minMCVer: mobileGlMinMCVer ?: '',
-                    maxMCVer: mobileGlMaxMCVer ?: '',
-                    boatEnv : env,
-                    pojavEnv: env,
-            ]
-        }
-        plugin {
-            dimension 'profile'
-        }
-        if (mobileGlPrebuiltLibsDir.isEmpty()) {
-            trace {
-                dimension 'profile'
-                applicationIdSuffix '.trace'
-                versionNameSuffix '-trace'
-            }
-        }
-    }
-
-    def fixedDebugKeystore = file('../debug.keystore')
     if (fixedDebugKeystore.exists()) {
         signingConfigs {
             debug {
@@ -424,9 +363,12 @@ android {
                 keyPassword signingKeyPassword
             }
         }
-    } else if (fixedDebugKeystore.exists()) {
-        // Sideloaded releases have used this fixed certificate since v26.0.9.
-        // Keep it for upgrade compatibility unless CI secrets override it.
+    } else if (compatibilityReleaseSigning && fixedDebugKeystore.exists()) {
+        // Explicit migration escape hatch only. Never enable this for a public release.
+        logger.warn(
+                'Release APK will use the public debug keystore because ' +
+                        'mobilegl.allowCompatibilitySigning=true.'
+        )
         signingConfigs {
             release {
                 storeFile fixedDebugKeystore
@@ -448,8 +390,15 @@ android {
             minifyEnabled false
             if (releaseSigningReady) {
                 signingConfig signingConfigs.release
-            } else if (fixedDebugKeystore.exists()) {
+            } else if (compatibilityReleaseSigning && fixedDebugKeystore.exists()) {
                 signingConfig signingConfigs.release
+            }
+        }
+        if (mobileGlPrebuiltLibsDir.isEmpty()) {
+            trace {
+                initWith debug
+                applicationIdSuffix '.trace'
+                versionNameSuffix '-trace'
             }
         }
     }
@@ -478,10 +427,17 @@ android {
     sourceSets {
         main {
             java.srcDirs += generatedConfigDir
+            kotlin.srcDirs += generatedConfigDir
             if (mobileGlPrebuiltLibsDirFile != null) {
                 jniLibs.srcDirs += layout.buildDirectory.dir('generated/prebuiltJni').get().asFile
             }
         }
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
     }
 }
 
@@ -507,31 +463,31 @@ tasks.matching {
     }
 }
 
-android.applicationVariants.configureEach { variant ->
-    variant.outputs.configureEach {
-        def backend = variant.flavorName.replace('Plugin', '').capitalize()
-        if (variant.buildType.name == 'debug') {
-            outputFileName = "MobileGL-UI-Debug-v${variant.versionName}-${backend}.apk"
-        } else if (backend == 'Magma') {
-            outputFileName = "MobileGL-UI-v${variant.versionName}.apk"
-        } else {
-            outputFileName = "MobileGL-UI-v${variant.versionName}-${backend}.apk"
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        variant.outputs.each { output ->
+            if (variant.buildType == 'debug') {
+                output.outputFileName.set('MobileGL_UI_Debug.apk')
+            } else if (variant.buildType == 'release') {
+                output.outputFileName.set('MobileGL_UI.apk')
+            } else {
+                output.outputFileName.set(
+                        "MobileGL_UI_${variant.buildType.capitalize()}.apk"
+                )
+            }
+        }
+        if (variant.buildType != 'trace') {
+            variant.packaging.jniLibs.excludes.add('**/libtrace_replay_runner.so')
         }
     }
 }
 
-androidComponents {
-    onVariants(selector().withFlavor('profile', 'plugin')) { variant ->
-        variant.packaging.jniLibs.excludes.add('**/libtrace_replay_runner.so')
-    }
-}
-
 if (mobileGlPrebuiltLibsDirFile != null) {
-    tasks.register('verifyMagmaPluginDebugApk') {
-        dependsOn 'assembleMagmaPluginDebug'
+    tasks.register('verifyDebugApk') {
+        dependsOn 'assembleDebug'
         doLast {
             def apk = layout.buildDirectory
-                    .file('outputs/apk/magmaPlugin/debug/MobileGL-UI-Debug-v26.0.26-Magma.apk')
+                    .file('outputs/apk/debug/MobileGL_UI_Debug.apk')
                     .get()
                     .asFile
             if (!apk.isFile()) {
@@ -559,11 +515,11 @@ if (mobileGlPrebuiltLibsDirFile != null) {
         }
     }
 
-    tasks.register('verifyMagmaPluginReleaseApk') {
-        dependsOn 'assembleMagmaPluginRelease'
+    tasks.register('verifyReleaseApk') {
+        dependsOn 'assembleRelease'
         doLast {
             def apk = layout.buildDirectory
-                    .file('outputs/apk/magmaPlugin/release/MobileGL-UI-v26.0.26.apk')
+                    .file('outputs/apk/release/MobileGL_UI.apk')
                     .get()
                     .asFile
             if (!apk.isFile()) {
@@ -599,8 +555,7 @@ dependencies {
     }
 
     // Compose configuration UI (Material 3). Versions are pinned so the APK build is reproducible.
-    // Compose 1.6.8 is the last line that builds with compileSdk 34 (the plugin module
-    // still targets 34); it is sufficient for all APIs used here.
+    // Compose dependencies are pinned so the standalone plugin build remains reproducible.
     implementation platform('androidx.compose:compose-bom:2024.06.00')
     implementation 'androidx.activity:activity-compose:1.9.0'
     implementation 'androidx.compose.ui:ui'
@@ -620,4 +575,24 @@ dependencies {
     androidTestImplementation platform('androidx.compose:compose-bom:2024.06.00')
     androidTestImplementation 'androidx.compose.ui:ui-test-junit4'
     androidTestImplementation 'androidx.test.ext:junit:1.2.1'
+}
+
+gradle.taskGraph.whenReady { graph ->
+    def packagesReleaseApk = graph.allTasks.any { task ->
+        task.project == project &&
+                task.name.contains('Release') &&
+                (task.name.startsWith('assemble') ||
+                        task.name.startsWith('bundle') ||
+                        task.name.startsWith('package') ||
+                        task.name.startsWith('verify'))
+    }
+    if (packagesReleaseApk && !releaseSigningReady &&
+            !(compatibilityReleaseSigning && fixedDebugKeystore.exists())) {
+        throw new GradleException(
+                'Release signing is not configured. Create ../keystore.jks and set ' +
+                        'SIGNING_STORE_PASSWORD, SIGNING_KEY_ALIAS and SIGNING_KEY_PASSWORD ' +
+                        '(or ../signing.properties). The public debug key is no longer used ' +
+                        'unless -Pmobilegl.allowCompatibilitySigning=true is passed for migration.'
+        )
+    }
 }

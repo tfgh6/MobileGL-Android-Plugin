@@ -5,6 +5,8 @@ android-plugin/app/build/
 android-plugin/app/.cxx/
 android-plugin/.kotlin/
 android-plugin/local.properties
+keystore.jks
+signing.properties
 *.log
 *.apk
 .tools/

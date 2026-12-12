@@ -11,7 +11,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -38,7 +37,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -49,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import top.mobilegl.plugin.BuildConfig
 import top.mobilegl.plugin.config.PluginConfig
+import top.mobilegl.plugin.renderer.RendererLoadStatus
 import top.mobilegl.plugin.selftest.SelfTestResult
 import top.mobilegl.plugin.storage.AllFilesAccess
 import java.util.Locale
@@ -190,12 +189,23 @@ internal fun detectedDriverVersions(report: SelfTestResult?): DriverVersions {
     return DriverVersions(glesVersion, vulkanVersion)
 }
 
+internal fun rendererLibraryTypeLabel(
+    status: RendererLoadStatus?,
+    configuredExternalRenderer: Boolean,
+): String = when (status?.resolvedLibraryKind?.lowercase(Locale.ROOT)) {
+    "external" -> "外置库"
+    "bundled" -> "内置库"
+    "none" -> "未加载"
+    else -> if (configuredExternalRenderer) "外置库" else "内置库"
+}
+
 @Composable
 internal fun HomeTab(
     config: PluginConfig,
     report: SelfTestResult?,
     probing: Boolean,
     externalCount: Int,
+    rendererLoadStatus: RendererLoadStatus?,
     onOpenSettings: () -> Unit,
     onOpenDeviceDetails: () -> Unit,
 ) {
@@ -217,13 +227,17 @@ internal fun HomeTab(
     }
     val sfpewUsable = config.sfpewEnabled && BuildConfig.SFPEW_BUNDLED
     val supportsLegacyMinecraft = sfpewUsable
+    val rendererLibraryType = rendererLibraryTypeLabel(
+        status = rendererLoadStatus,
+        configuredExternalRenderer = config.activeRendererLibPath != null,
+    )
 
     Column(
         modifier = Modifier
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp),
     ) {
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(14.dp))
         StaggeredReveal(index = 0) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -273,38 +287,30 @@ internal fun HomeTab(
             }
         }
 
-        Spacer(Modifier.height(20.dp))
+        Spacer(Modifier.height(14.dp))
         StaggeredReveal(index = 1) {
             PermissionPill(authorized) { AllFilesAccess.openSettings(context) }
         }
 
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(10.dp))
         StaggeredReveal(index = 2) {
             RendererHero(
                 summary = summary,
                 probing = probing,
                 configuredBackend = config.backend,
+                libraryType = rendererLibraryType,
                 onClick = onOpenSettings,
             )
         }
 
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(10.dp))
         StaggeredReveal(index = 3) {
-            SfpewCompatibilityNotice(
-                supportsLegacyMinecraft = supportsLegacyMinecraft,
-                sfpewBundled = BuildConfig.SFPEW_BUNDLED,
-                onClick = onOpenSettings,
-            )
-        }
-
-        Spacer(Modifier.height(4.dp))
-        StaggeredReveal(index = 4) {
             KernelSuGroupLabel(
                 title = "设备能力",
                 subtitle = if (probing) "正在读取驱动" else "已就绪",
             )
         }
-        StaggeredReveal(index = 5) {
+        StaggeredReveal(index = 4) {
             KernelSuSegmentedColumn(
                 items = listOf {
                     Column(
@@ -315,7 +321,7 @@ internal fun HomeTab(
                                 indication = null,
                                 onClick = onOpenDeviceDetails,
                             )
-                            .padding(vertical = 10.dp),
+                            .padding(vertical = 6.dp),
                     ) {
                         AnimatedContent(
                             targetState = probing,
@@ -353,7 +359,7 @@ internal fun HomeTab(
                                 }
                             }
                         }
-                        Spacer(Modifier.height(16.dp))
+                        Spacer(Modifier.height(10.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                             MiniStat(
                                 label = "OpenGL ES",
@@ -370,7 +376,7 @@ internal fun HomeTab(
                                 modifier = Modifier.weight(1f),
                             )
                         }
-                        Spacer(Modifier.height(9.dp))
+                        Spacer(Modifier.height(7.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                             MiniStat(
                                 label = "内存",
@@ -387,30 +393,20 @@ internal fun HomeTab(
                                 modifier = Modifier.weight(1f),
                             )
                         }
-                        Spacer(Modifier.height(10.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = "查看详细",
-                                color = palette.accentDeep,
-                                style = MaterialTheme.typography.labelLarge,
-                            )
-                            Text(
-                                text = "›",
-                                modifier = Modifier.padding(start = 5.dp),
-                                color = palette.accentDeep,
-                                style = MaterialTheme.typography.titleMedium,
-                            )
-                        }
                     }
                 },
             )
         }
 
-        Spacer(Modifier.height(26.dp))
+        Spacer(Modifier.height(14.dp))
+        StaggeredReveal(index = 5) {
+            SfpewCompatibilityNotice(
+                supportsLegacyMinecraft = supportsLegacyMinecraft,
+                sfpewBundled = BuildConfig.SFPEW_BUNDLED,
+                onClick = onOpenSettings,
+            )
+        }
+        Spacer(Modifier.height(20.dp))
     }
 }
 
@@ -426,7 +422,7 @@ private fun MinecraftCompatibilityBadge(
     val shape = RoundedCornerShape(20.dp)
     Column(
         modifier = Modifier
-            .width(126.dp)
+            .width(122.dp)
             .clip(shape)
             .background(background)
             .border(1.dp, color.copy(alpha = 0.22f), shape)
@@ -435,7 +431,7 @@ private fun MinecraftCompatibilityBadge(
                 indication = null,
                 onClick = onClick,
             )
-            .padding(horizontal = 12.dp, vertical = 11.dp),
+            .padding(horizontal = 11.dp, vertical = 9.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
@@ -451,7 +447,7 @@ private fun MinecraftCompatibilityBadge(
                 color = palette.inkSecondary,
             )
         }
-        Spacer(Modifier.height(7.dp))
+        Spacer(Modifier.height(4.dp))
         Text(
             text = if (supportsLegacyMinecraft) {
                 "适合 1.16.5\n及以下"
@@ -460,9 +456,9 @@ private fun MinecraftCompatibilityBadge(
             },
             style = MaterialTheme.typography.labelLarge,
             color = color,
-            lineHeight = 17.sp,
+            lineHeight = 16.sp,
         )
-        Spacer(Modifier.height(5.dp))
+        Spacer(Modifier.height(3.dp))
         Text(
             text = when {
                 supportsLegacyMinecraft -> "SFPEW 已开启"
@@ -501,15 +497,15 @@ private fun SfpewCompatibilityNotice(
         containerColor = background,
         shape = RoundedCornerShape(22.dp),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(
-            horizontal = 16.dp,
-            vertical = 14.dp,
+            horizontal = 14.dp,
+            vertical = 11.dp,
         ),
         onClick = onClick,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
                 modifier = Modifier
-                    .size(32.dp)
+                    .size(28.dp)
                     .clip(CircleShape)
                     .background(color.copy(alpha = 0.16f)),
                 contentAlignment = Alignment.Center,
@@ -521,7 +517,7 @@ private fun SfpewCompatibilityNotice(
                     fontWeight = FontWeight.Bold,
                 )
             }
-            Spacer(Modifier.width(11.dp))
+            Spacer(Modifier.width(9.dp))
             Column(Modifier.weight(1f)) {
                 Text(
                     text = title,
@@ -551,6 +547,7 @@ private fun RendererHero(
     summary: String,
     probing: Boolean,
     configuredBackend: String,
+    libraryType: String,
     onClick: () -> Unit,
 ) {
     val palette = LocalColorOsPalette.current
@@ -578,7 +575,7 @@ private fun RendererHero(
                 indication = null,
                 onClick = onClick,
             )
-            .padding(22.dp),
+            .padding(18.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
@@ -596,79 +593,59 @@ private fun RendererHero(
                     style = MaterialTheme.typography.labelMedium,
                 )
             }
-            Spacer(Modifier.height(9.dp))
+            Spacer(Modifier.height(6.dp))
             Text(
                 text = summary,
                 color = palette.ink,
                 style = MaterialTheme.typography.headlineMedium,
             )
-            Spacer(Modifier.height(7.dp))
+            Spacer(Modifier.height(4.dp))
             Text(
                 text = configuredBackend + " · 点击调整",
                 color = palette.accentDeep,
                 style = MaterialTheme.typography.labelLarge,
             )
         }
-        RendererOrb(
-            active = !probing,
+        RendererLibraryTypeBadge(
+            libraryType = libraryType,
             modifier = Modifier
                 .padding(start = 14.dp)
-                .size(82.dp),
+                .width(88.dp),
         )
     }
 }
 
 @Composable
-private fun RendererOrb(active: Boolean, modifier: Modifier = Modifier) {
+private fun RendererLibraryTypeBadge(
+    libraryType: String,
+    modifier: Modifier = Modifier,
+) {
     val palette = LocalColorOsPalette.current
-    val glow by animateFloatAsState(
-        targetValue = if (active) 1f else 0.45f,
-        animationSpec = spring(dampingRatio = 0.66f, stiffness = 260f),
-        label = "orbGlow",
-    )
-    Canvas(modifier = modifier) {
-        val center = Offset(size.width * 0.52f, size.height * 0.5f)
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    palette.warm.copy(alpha = 0.34f * glow),
-                    Color.Transparent,
-                ),
-                center = center,
-                radius = size.minDimension * 0.52f,
-            ),
-            radius = size.minDimension * 0.52f,
-            center = center,
-        )
-        drawCircle(
-            brush = Brush.linearGradient(
-                colors = listOf(
-                    palette.warm,
-                    palette.accent,
-                    palette.blue.copy(alpha = 0.88f),
-                ),
-                start = Offset(size.width * 0.2f, 0f),
-                end = Offset(size.width * 0.8f, size.height),
-            ),
-            radius = size.minDimension * 0.34f,
-            center = center,
-        )
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    Color.White.copy(alpha = 0.56f),
-                    Color.Transparent,
-                ),
-                center = Offset(size.width * 0.42f, size.height * 0.36f),
-                radius = size.minDimension * 0.23f,
-            ),
-            radius = size.minDimension * 0.23f,
-            center = Offset(size.width * 0.42f, size.height * 0.36f),
-        )
-        drawCircle(
-            color = Color.White.copy(alpha = 0.86f),
-            radius = size.minDimension * 0.045f,
-            center = Offset(size.width * 0.43f, size.height * 0.35f),
+    val foreground = when (libraryType) {
+        "外置库" -> palette.blue
+        "内置库" -> palette.accentDeep
+        else -> palette.inkSecondary
+    }
+    val background = when (libraryType) {
+        "外置库" -> palette.blueSoft
+        "内置库" -> palette.accentSoft
+        else -> palette.surfaceRaised
+    }
+    val shape = RoundedCornerShape(24.dp)
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(background)
+            .border(1.dp, foreground.copy(alpha = 0.18f), shape)
+            .padding(horizontal = 12.dp, vertical = 11.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = libraryType,
+            color = foreground,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
         )
     }
 }
@@ -714,14 +691,14 @@ private fun MiniStat(
         modifier = modifier
             .clip(RoundedCornerShape(19.dp))
             .background(background)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = 12.dp, vertical = 9.dp),
     ) {
         Text(
             text = label,
             color = foreground.copy(alpha = 0.78f),
             style = MaterialTheme.typography.labelSmall,
         )
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(2.dp))
         Text(
             text = value,
             color = foreground,
@@ -745,7 +722,7 @@ private fun PermissionPill(authorized: Boolean, onClick: () -> Unit) {
                 indication = null,
                 onClick = onClick,
             )
-            .padding(horizontal = 13.dp, vertical = 7.dp),
+            .padding(horizontal = 13.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(

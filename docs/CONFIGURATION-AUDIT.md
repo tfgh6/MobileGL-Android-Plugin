@@ -1,8 +1,8 @@
 # Configuration audit
 
 Audited against the bundled MobileGL core
-`c2b610546156d26f9b8201d395faf71c6e6f44c3` (`26.11`) and the bundled
-SimpleFPEWrapper `e78ea3398a73b372715235aa09d9912aca2f966e` on 2026-11-30.
+`7a04609972a2886a55eab98e358f738dc37706ef` (`26.12-dev`) and the bundled
+SimpleFPEWrapper `566fb5f1eafea84af5ede4938de87b886862b076` on 2026-12-12.
 
 ## Verification method
 

@@ -34,7 +34,7 @@ class DeviceInfoTest {
                 CheckItem(
                     "reported GL_VERSION",
                     "PASS",
-                    "OpenGL ES 3.1 MobileGL 26.11, GIT@c2b6105",
+                    "OpenGL ES 3.1 MobileGL 26.12-dev, GIT@7a04609",
                 ),
             ),
         )

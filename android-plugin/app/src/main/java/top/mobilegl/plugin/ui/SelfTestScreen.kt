@@ -56,13 +56,14 @@ import top.mobilegl.plugin.selftest.SelfTestResult
 internal fun SelfTestScreen(
     repository: SelfTestRepository,
     config: PluginConfig,
+    initialReport: SelfTestResult?,
     onResult: (SelfTestResult) -> Unit,
 ) {
     val palette = LocalColorOsPalette.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var running by remember { mutableStateOf(false) }
-    var result by remember { mutableStateOf(repository.cached()) }
+    var result by remember(initialReport) { mutableStateOf(initialReport) }
     var expanded by remember { mutableStateOf<Set<String>>(emptySet()) }
     var shareMessage by remember { mutableStateOf<String?>(null) }
 

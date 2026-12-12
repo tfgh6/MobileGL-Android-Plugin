@@ -17,6 +17,7 @@ data class PluginConfig(
     val activeRendererLibPath: String? = null,
     val activeRendererVersion: String? = null,
     val activeRendererCommit: String? = null,
+    val activeRendererSha256: String? = null,
     val env: Map<String, String> = defaultEnv(backend),
 ) {
     fun toJson(): JSONObject {
@@ -28,6 +29,7 @@ data class PluginConfig(
         root.put("activeRendererLibPath", activeRendererLibPath ?: JSONObject.NULL)
         root.put("activeRendererVersion", activeRendererVersion ?: JSONObject.NULL)
         root.put("activeRendererCommit", activeRendererCommit ?: JSONObject.NULL)
+        root.put("activeRendererSha256", activeRendererSha256 ?: JSONObject.NULL)
         val envJson = JSONObject()
         env.forEach { (key, value) -> envJson.put(key, value) }
         root.put("env", envJson)
@@ -38,8 +40,12 @@ data class PluginConfig(
         const val SCHEMA_VERSION = 1
 
         fun defaultEnv(backend: String): Map<String, String> = linkedMapOf<String, String>().apply {
-            put(generatedConfigBackendKey, backend)
+            // Materialize the official MobileGL / SimpleFPEWrapper defaults instead of
+            // relying on their absence from runtime.conf. This keeps the UI, persisted
+            // config and the environment seen by the native loader on the same values.
+            putAll(generatedConfigDefaults)
             putAll(generatedLauncherNormalEnv)
+            put(generatedConfigBackendKey, backend)
         }
 
         fun fromJson(
@@ -66,6 +72,7 @@ data class PluginConfig(
                 activeRendererLibPath = if (root.isNull("activeRendererLibPath")) null else root.optString("activeRendererLibPath").ifEmpty { null },
                 activeRendererVersion = if (root.isNull("activeRendererVersion")) null else root.optString("activeRendererVersion").ifEmpty { null },
                 activeRendererCommit = if (root.isNull("activeRendererCommit")) null else root.optString("activeRendererCommit").ifEmpty { null },
+                activeRendererSha256 = if (root.isNull("activeRendererSha256")) null else root.optString("activeRendererSha256").ifEmpty { null },
                 env = env.ifEmpty { defaultEnv(backend) },
             )
         }

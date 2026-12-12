@@ -4,7 +4,7 @@ MobileGL UI is an Android renderer plugin for FCL, ZalithLauncher2 and Pojav-sty
 launchers. It packages MobileGL and SimpleFPEWrapper with a runtime renderer dispatcher,
 then exposes a complete configuration, device inspection and Driver POST diagnostic UI.
 
-Current release: **v26.0.26**
+Current release: **v26.0.28**
 
 ## Highlights
 
@@ -24,14 +24,14 @@ Current release: **v26.0.26**
   and backend summaries.
 - Device graphics details use the latest Driver POST output, including exact OpenGL ES and
   Vulkan numeric versions, renderer strings and verdicts.
-- First-launch all-files permission flow with automatic restart after access is granted.
+- First-launch shared-storage permission flow with automatic restart after access is granted.
 
 ## Downloads
 
 GitHub Releases: <https://github.com/tfgh6/MobileGL-Android-Plugin/releases/latest>
 
-- `MobileGL-UI-v26.0.26.apk`: formal release containing every current feature.
-- `MobileGL-UI-Debug-v26.0.26-Magma.apk`: debug build distributed through the
+- `MobileGL_UI.apk`: formal release containing every current feature.
+- `MobileGL_UI_Debug.apk`: debug build distributed through the
   **GitHub Actions artifact** from each main-branch build.
 
 Requirements:
@@ -40,9 +40,17 @@ Requirements:
 - `arm64-v8a`.
 - A compatible FCL / ZalithLauncher2 / Pojav-style launcher.
 
+Storage access is requested according to the device release:
+
+- Android 11 and newer: the **All files access** special permission is used for
+  `/sdcard/MobileGL`.
+- Android 8.0 through Android 10: the legacy storage permission and, on Android 10,
+  `requestLegacyExternalStorage` are used instead.
+
 ## Launcher-facing metadata
 
 - App label: `MobileGL_UI`
+- Package ID: `top.mobilegl.plugin.ui`
 - Renderer display name: `MobileGL`
 - No Minecraft version bounds are declared. Use SFPEW for 1.16.5 and older.
 
@@ -54,13 +62,24 @@ loading MobileGL:
 - `RENDERER_MODE=direct`: load MobileGL directly.
 - `RENDERER_MODE=sfpew`: load SimpleFPEWrapper backed by MobileGL.
 - `RENDERER_SO` optionally selects an imported external MobileGL build.
+- `RENDERER_SHA256` pins the selected shared library; the proxy recalculates it while
+  copying the file into a private memfd and refuses a mismatch.
+- External renderer loading is fail-closed by default. Only an explicit
+  `RENDERER_ALLOW_FALLBACK=1` permits continuing with the bundled renderer after a
+  validation/load failure.
+
+Every renderer initialization writes `/sdcard/MobileGL/renderer-status.json`. The Home tab
+shows the last game process result, including whether the requested external library was
+actually loaded, whether fallback occurred, and any verification/loading error.
 
 The same values are exported as `MOBILEGL_*` / `LIBGL_*` environment variables and the
 native renderer receives `MOBILEGL_CONFIG_FILE` pointing at the shared file.
 
 Configuration option metadata lives in
 `android-plugin/config/config-schema.json`. Gradle validates it and generates the matching
-Kotlin schema, defaults and launcher JSON.
+Kotlin schema, defaults and launcher JSON. New configurations materialize the bundled
+MobileGL and SimpleFPEWrapper defaults into the persisted environment so the UI, runtime
+configuration file and native loader all resolve the same values.
 
 ## Build
 
@@ -73,7 +92,7 @@ The build compiles `libRendererProxy.so` from
 
 Required environment:
 
-- Android SDK
+- Android SDK Platform 37 / Build Tools `37.0.0`
 - Android SDK CMake `3.22.1`
 - NDK `27.3.13750724`
 - JDK 21
@@ -82,34 +101,58 @@ From `android-plugin`:
 
 ```powershell
 .\gradlew.bat "-Pmobilegl.prebuiltLibsDir=..\prebuilt" "-Pmobilegl.sfpew=true" `
-  :app:testMagmaPluginDebugUnitTest :app:assembleMagmaPluginDebugAndroidTest
+  :app:testDebugUnitTest :app:assembleDebugAndroidTest
 
 .\gradlew.bat "-Pmobilegl.prebuiltLibsDir=..\prebuilt" "-Pmobilegl.sfpew=true" `
-  :app:verifyMagmaPluginDebugApk :app:verifyMagmaPluginReleaseApk
+  :app:verifyDebugApk :app:verifyReleaseApk
 ```
 
 Outputs:
 
-- `app/build/outputs/apk/magmaPlugin/debug/MobileGL-UI-Debug-v26.0.26-Magma.apk`
-- `app/build/outputs/apk/magmaPlugin/release/MobileGL-UI-v26.0.26.apk`
+- `app/build/outputs/apk/debug/MobileGL_UI_Debug.apk`
+- `app/build/outputs/apk/release/MobileGL_UI.apk`
 
 The verify tasks fail if any required ABI-specific native library is missing from an APK.
-The GitHub Actions workflow builds both variants and uploads them as one artifact.
+`android-plugin/scripts/check-native-alignment.sh` verifies that the source-built renderer proxy
+uses 16 KB ELF alignment and reports any remaining 4 KB-aligned prebuilt dependency. CI also
+runs Android's `zipalign -P 16` check on the debug APK and the release APK when signing is
+configured.
+The GitHub Actions workflow runs unit tests, Android Lint, builds the unified Debug and Release
+variants,
+verifies native payloads, runs instrumentation tests on an Android 17 16 KB-page emulator
+image, and uploads the Debug artifact.
 
 ## Release signing
 
-Sideloaded releases since v26.0.9 use the fixed certificate in
-`android-plugin/debug.keystore`, preserving overwrite-update compatibility. A deployment
-that supplies `SIGNING_STORE_PASSWORD`, `SIGNING_KEY_ALIAS` and `SIGNING_KEY_PASSWORD`
-through CI secrets overrides that compatibility key with `../keystore.jks`.
+Release builds now require a production key. Locally, copy
+`signing.properties.example` to `signing.properties` and point it at a private
+`keystore.jks`; both files are ignored by Git. In GitHub Actions, configure
+`SIGNING_KEYSTORE_BASE64`, `SIGNING_STORE_PASSWORD`, `SIGNING_KEY_ALIAS` and
+`SIGNING_KEY_PASSWORD`. `PRODUCTION_CERT_SHA256` is optional but recommended so CI can
+reject an unexpected certificate.
+
+The public `debug.keystore` is never used for release unless the build explicitly opts into
+the migration-only switch:
+
+```text
+-Pmobilegl.allowCompatibilitySigning=true
+```
+
+Without a production key, release packaging fails before an insecure APK can be produced.
+Existing users still require a planned signing-key migration because the old sideloaded
+release used the public compatibility certificate.
 
 ## Bundled native versions
 
-- MobileGL core: `26.11.c2b6105`
-  (`c2b610546156d26f9b8201d395faf71c6e6f44c3`)
-- SimpleFPEWrapper: `26.11.e78ea33`
-  (`e78ea3398a73b372715235aa09d9912aca2f966e`)
+- MobileGL core: `26.12-dev.7a04609`
+  (`7a04609972a2886a55eab98e358f738dc37706ef`)
+- SimpleFPEWrapper: `566fb5f`
+  (`566fb5f1eafea84af5ede4938de87b886862b076`)
 - Renderer proxy: built from this repository during every APK build
+
+The renderer proxy, MobileGL, MobileGLServer and SimpleFPEWrapper payloads are all linked
+with 16 KB ELF alignment. Exact build commands and toolchain versions are recorded in
+[`prebuilt/BUILD-INFO.md`](prebuilt/BUILD-INFO.md).
 
 ## License
 

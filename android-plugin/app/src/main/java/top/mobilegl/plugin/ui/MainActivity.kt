@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 package top.mobilegl.plugin.ui
 
-import android.graphics.Color
+import android.Manifest
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
@@ -11,25 +11,37 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import top.mobilegl.plugin.BuildConfig
 import top.mobilegl.plugin.NativeEnv
 import top.mobilegl.plugin.config.ConfigStore
 import top.mobilegl.plugin.storage.AllFilesAccess
+import top.mobilegl.plugin.storage.StoragePermissionRequester
 
 /**
  * Configuration UI of the MobileGL renderer plugin. The renderer itself is loaded by the
  * Minecraft launcher; this activity only edits MobileGL's configuration and runs the existing
  * Driver POST for diagnostics.
  */
-class MainActivity : ComponentActivity() {
+class MainActivity : ComponentActivity(), StoragePermissionRequester {
+    private val storagePermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { grants ->
+        if (grants[Manifest.permission.WRITE_EXTERNAL_STORAGE] == true) {
+            getSharedPreferences(AllFilesAccess.PREFS_NAME, MODE_PRIVATE)
+                .edit()
+                .putBoolean(AllFilesAccess.KEY_AWAITING_RESTART, false)
+                .apply()
+            recreate()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // ColorOS-style edge-to-edge canvas. The Compose theme updates the icon
         // appearance again when the system light/dark mode changes.
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        window.statusBarColor = Color.TRANSPARENT
-        window.navigationBarColor = Color.TRANSPARENT
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             window.isNavigationBarContrastEnforced = false
         }
@@ -53,11 +65,20 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        val prefs = getSharedPreferences("mobilegl_plugin", MODE_PRIVATE)
+        val prefs = getSharedPreferences(AllFilesAccess.PREFS_NAME, MODE_PRIVATE)
         val granted = AllFilesAccess.isGranted(this)
-        if (granted && prefs.getBoolean("awaiting_restart", false)) {
-            prefs.edit().putBoolean("awaiting_restart", false).apply()
+        if (granted && prefs.getBoolean(AllFilesAccess.KEY_AWAITING_RESTART, false)) {
+            prefs.edit().putBoolean(AllFilesAccess.KEY_AWAITING_RESTART, false).apply()
             recreate()
         }
+    }
+
+    override fun requestStoragePermissions() {
+        storagePermissionLauncher.launch(
+            arrayOf(
+                Manifest.permission.READ_EXTERNAL_STORAGE,
+                Manifest.permission.WRITE_EXTERNAL_STORAGE,
+            ),
+        )
     }
 }

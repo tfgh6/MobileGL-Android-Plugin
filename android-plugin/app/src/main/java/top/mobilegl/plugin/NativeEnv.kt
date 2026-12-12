@@ -25,6 +25,7 @@ object NativeEnv {
             if (
                 key != "MOBILEGL_BACKEND_TYPE" &&
                 keyPattern.matches(key) &&
+                isRendererKey(key) &&
                 value.isNotBlank() &&
                 RuntimeConfigText.isSafeValue(value)
             ) {
@@ -42,4 +43,10 @@ object NativeEnv {
             // setenv is best effort: a denied variable must not take the plugin down.
         }
     }
+
+    private fun isRendererKey(key: String): Boolean =
+        key.startsWith("MOBILEGL_") ||
+            key.startsWith("SFPEW_") ||
+            key == "LIBGL_ES" ||
+            key == "POJAV_RENDERER"
 }

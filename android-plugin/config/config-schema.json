@@ -259,7 +259,7 @@
       },
       {
         "key": "MOBILEGL_SUBGROUP_EMULATION",
-        "title": "mobilegl_disable_subgroup_title"
+        "title": "mobilegl_subgroup_emulation_title"
       },
       {
         "key": "MOBILEGL_MAGMA_R11G11B10F_FALLBACK",

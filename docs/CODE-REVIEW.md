@@ -72,5 +72,30 @@
   position, eliminating the bottom-page jump before a return transition.
 - Driver POST results now backfill external-library version/commit metadata, including
   already-active imports with legacy metadata.
-- Bundled native payloads were refreshed to official MobileGL `c2b6105` and SimpleFPEWrapper
-  `e78ea33`; the MobileGL server companion is packaged as well.
+- Bundled native payloads were rebuilt from MobileGL `7a04609` and SimpleFPEWrapper `566fb5f`
+  with 16 KB ELF alignment; the MobileGL server companion is packaged as well.
+- Android 8-10 now use the legacy runtime storage permission flow; Android 11+ keeps the
+  all-files access flow.
+- Driver POST cache files now carry a library SHA-256, path and configuration fingerprint.
+  Changing the renderer or its configuration invalidates the displayed result.
+- Configuration changes now enqueue a cancellable Driver POST request after a 600 ms
+  debounce; the repository mutex keeps first-launch, configuration and external-library
+  self-tests serialized.
+- External renderers are mapped through a validated, size-bounded memfd in both direct and
+  SFPEW modes, avoiding the Android shared-storage `dlopen` restriction.
+- The renderer proxy links with 16 KB ELF alignment, and its generated pointer table is
+  explicitly 8-byte aligned.
+- Build-marker scanning keeps a bounded number of candidates and no longer performs an
+  unbounded version/commit Cartesian product.
+- Renderer initialization now writes `renderer-status.json`, the Home tab displays the real
+  game-process result, and external-library failures are fail-closed unless fallback is
+  explicitly enabled.
+- The proxy trampoline generator is checked in and CI verifies both arm64 and x86_64 output
+  against the generated sources.
+- Release packaging requires a production signing key unless the migration-only compatibility
+  switch is explicitly passed.
+- The plugin now targets Android 17 / API 37 and uses AGP 9.5 with Gradle 9.6.
+- APK file naming now uses the AGP `androidComponents` Variant API, removing the
+  deprecated `applicationVariants` compatibility switch. Debug and Release share the
+  `top.mobilegl.plugin.ui` application ID and produce `MobileGL_UI_Debug.apk` and
+  `MobileGL_UI.apk` respectively.

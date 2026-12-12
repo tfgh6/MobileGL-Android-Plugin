@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -38,8 +39,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.mobilegl.plugin.config.ConfigStore
@@ -47,15 +52,27 @@ import top.mobilegl.plugin.config.PluginConfig
 import top.mobilegl.plugin.config.RuntimeConfigWriter
 import top.mobilegl.plugin.driver.ExternalLibrary
 import top.mobilegl.plugin.driver.ExternalLibraryRepository
+import top.mobilegl.plugin.renderer.RendererLoadStatus
+import top.mobilegl.plugin.renderer.RendererLoadStatusRepository
 import top.mobilegl.plugin.selftest.SelfTestRepository
 import top.mobilegl.plugin.selftest.SelfTestResult
 import top.mobilegl.plugin.selftest.extractMobileGlBuildInfo
+import top.mobilegl.plugin.selftest.selfTestConfigFingerprint
 import top.mobilegl.plugin.storage.AllFilesAccess
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 private const val SUB_PAGE_TOP_SPACE = 82
 private const val TAB_PAGE_BOTTOM_SPACE = 102
+private const val CONFIG_SELF_TEST_DEBOUNCE_MS = 600L
+
+private data class ConfigSelfTestRequest(
+    val sequence: Int,
+    val config: PluginConfig,
+    val fingerprint: String,
+    val debounceMs: Long,
+    val useCache: Boolean,
+)
 
 @Composable
 fun MobileGlPluginApp() {
@@ -93,7 +110,27 @@ private fun MobileGlAppShell() {
     var configDirty by remember { mutableStateOf(false) }
     var lastTabIndex by remember { mutableIntStateOf(0) }
     var report by remember { mutableStateOf<SelfTestResult?>(null) }
+    var rendererLoadStatus by remember { mutableStateOf<RendererLoadStatus?>(null) }
+    var rendererStatusRefresh by remember { mutableIntStateOf(0) }
     var probing by remember { mutableStateOf(true) }
+    var configSelfTestRequest by remember { mutableStateOf<ConfigSelfTestRequest?>(null) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                rendererStatusRefresh += 1
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(rendererStatusRefresh) {
+        rendererLoadStatus = withContext(Dispatchers.IO) {
+            RendererLoadStatusRepository.read()
+        }
+    }
 
     LaunchedEffect(pagerState.settledPage) {
         lastTabIndex = pagerState.settledPage
@@ -105,7 +142,31 @@ private fun MobileGlAppShell() {
         }
     }
 
+    fun enqueueConfigSelfTest(
+        snapshot: PluginConfig,
+        debounceMs: Long,
+        useCache: Boolean,
+    ) {
+        probing = true
+        configSelfTestRequest = ConfigSelfTestRequest(
+            sequence = (configSelfTestRequest?.sequence ?: 0) + 1,
+            config = snapshot,
+            fingerprint = selfTestConfigFingerprint(snapshot),
+            debounceMs = debounceMs,
+            useCache = useCache,
+        )
+    }
+
     fun persist(updated: PluginConfig, syncRuntimeFile: Boolean = true) {
+        val updatedFingerprint = selfTestConfigFingerprint(updated)
+        if (selfTestConfigFingerprint(config) != updatedFingerprint) {
+            report = null
+            enqueueConfigSelfTest(
+                snapshot = updated,
+                debounceMs = CONFIG_SELF_TEST_DEBOUNCE_MS,
+                useCache = false,
+            )
+        }
         config = updated
         top.mobilegl.plugin.NativeEnv.apply(updated)
         scope.launch {
@@ -122,7 +183,10 @@ private fun MobileGlAppShell() {
 
     fun recordSelfTestResult(result: SelfTestResult, testedPath: String?) {
         val currentPath = config.selfTestLibraryPath ?: config.activeRendererLibPath
-        if (currentPath == testedPath) {
+        if (
+            currentPath == testedPath &&
+            result.identity?.configFingerprint == selfTestConfigFingerprint(config)
+        ) {
             report = result
         }
         if (testedPath == null) return
@@ -153,40 +217,70 @@ private fun MobileGlAppShell() {
         }
     }
 
+    LaunchedEffect(configSelfTestRequest) {
+        val request = configSelfTestRequest ?: return@LaunchedEffect
+        probing = true
+        delay(request.debounceMs)
+        if (selfTestConfigFingerprint(config) != request.fingerprint) {
+            return@LaunchedEffect
+        }
+        val testedPath = request.config.selfTestLibraryPath
+            ?: request.config.activeRendererLibPath
+        val cachedReport = if (request.useCache) {
+            selfTestRepository.cachedFor(request.config, testedPath)
+        } else {
+            null
+        }
+        if (selfTestConfigFingerprint(config) != request.fingerprint) {
+            return@LaunchedEffect
+        }
+        val result = cachedReport ?: selfTestRepository.run(request.config, testedPath)
+        if (selfTestConfigFingerprint(config) == request.fingerprint) {
+            recordSelfTestResult(result, testedPath)
+            probing = false
+        }
+    }
+
     LaunchedEffect(Unit) {
         persistenceMutex.withLock {
-            externalLibraries = withContext(Dispatchers.IO) {
+            val libraries = withContext(Dispatchers.IO) {
                 externalRepository.list()
+            }
+            externalLibraries = libraries
+            val activeLibrary = libraries.firstOrNull {
+                it.matchesRuntimePath(config.activeRendererLibPath)
+            }
+            if (
+                activeLibrary != null &&
+                activeLibrary.sha256 != config.activeRendererSha256
+            ) {
+                val migrated = config.copy(activeRendererSha256 = activeLibrary.sha256)
+                config = migrated
+                top.mobilegl.plugin.NativeEnv.apply(migrated)
+                withContext(Dispatchers.IO) {
+                    store.save(migrated)
+                }
             }
             runtimeStatus = withContext(Dispatchers.IO) {
                 runtimeWriter.write(config)
             }
         }
-        val cachedReport = withContext(Dispatchers.IO) {
-            selfTestRepository.cached()
-        }
-        report = cachedReport
-        val testedPath = config.selfTestLibraryPath ?: config.activeRendererLibPath
-        if (cachedReport == null) {
-            val activeReport = selfTestRepository.run(
-                config,
-                testedPath,
+        if (configSelfTestRequest == null) {
+            enqueueConfigSelfTest(
+                snapshot = config,
+                debounceMs = 0L,
+                useCache = true,
             )
-            recordSelfTestResult(activeReport, testedPath)
-            probing = false
-        } else {
-            recordSelfTestResult(cachedReport, testedPath)
-            probing = false
         }
     }
 
     val preferences = remember {
-        context.getSharedPreferences("mobilegl_plugin", Context.MODE_PRIVATE)
+        context.getSharedPreferences(AllFilesAccess.PREFS_NAME, Context.MODE_PRIVATE)
     }
     var showPermissionDialog by remember {
         mutableStateOf(
             !AllFilesAccess.isGranted(context) &&
-                !preferences.getBoolean("permission_prompted", false),
+                !preferences.getBoolean(AllFilesAccess.KEY_PERMISSION_PROMPTED, false),
         )
     }
 
@@ -204,9 +298,10 @@ private fun MobileGlAppShell() {
             },
             text = {
                 Text(
-                    text = "MobileGL 需要“所有文件访问权限”来写入 " +
+                    text = "MobileGL 需要共享存储访问权限来写入 " +
                         runtimeStatus.sharedPath +
-                        "，启动器和游戏进程才能读取配置。授权后应用会自动重启。",
+                        "，启动器和游戏进程才能读取配置。Android 11 及以上会打开" +
+                        "“所有文件访问”页面，旧版 Android 会请求存储权限；授权后应用会自动重启。",
                     color = palette.inkSecondary,
                 )
             },
@@ -215,8 +310,8 @@ private fun MobileGlAppShell() {
                     text = "去授权",
                     onClick = {
                         preferences.edit()
-                            .putBoolean("permission_prompted", true)
-                            .putBoolean("awaiting_restart", true)
+                            .putBoolean(AllFilesAccess.KEY_PERMISSION_PROMPTED, true)
+                            .putBoolean(AllFilesAccess.KEY_AWAITING_RESTART, true)
                             .apply()
                         showPermissionDialog = false
                         AllFilesAccess.openSettings(context)
@@ -228,7 +323,9 @@ private fun MobileGlAppShell() {
                     text = "稍后",
                     filled = false,
                     onClick = {
-                        preferences.edit().putBoolean("permission_prompted", true).apply()
+                        preferences.edit()
+                            .putBoolean(AllFilesAccess.KEY_PERMISSION_PROMPTED, true)
+                            .apply()
                         showPermissionDialog = false
                     },
                 )
@@ -322,6 +419,7 @@ private fun MobileGlAppShell() {
                                 report = report,
                                 probing = probing,
                                 externalCount = externalLibraries.size,
+                                rendererLoadStatus = rendererLoadStatus,
                                 onOpenSettings = { navigateToTab(1) },
                                 onOpenDeviceDetails = {
                                     openSubPage(PluginDestination.DeviceDetails, sourceTab = 0)
@@ -350,7 +448,7 @@ private fun MobileGlAppShell() {
                                 onShareReport = {
                                     shareSelfTestReportFile(
                                         context,
-                                        selfTestRepository.cached(),
+                                        report,
                                     )
                                 },
                             )
@@ -438,22 +536,9 @@ private fun MobileGlAppShell() {
                                                 selfTestLibraryPath = library?.file?.absolutePath,
                                                 activeRendererVersion = library?.version,
                                                 activeRendererCommit = library?.commit,
+                                                activeRendererSha256 = library?.sha256,
                                             )
                                             persist(updated)
-                                            if (library != null) {
-                                                scope.launch {
-                                                    probing = true
-                                                    val newReport = selfTestRepository.run(
-                                                        updated,
-                                                        library.file.absolutePath,
-                                                    )
-                                                    recordSelfTestResult(
-                                                        newReport,
-                                                        library.file.absolutePath,
-                                                    )
-                                                    probing = false
-                                                }
-                                            }
                                         },
                                     )
 
@@ -476,6 +561,7 @@ private fun MobileGlAppShell() {
                                     PluginDestination.SelfTest -> SelfTestScreen(
                                         repository = selfTestRepository,
                                         config = config,
+                                        initialReport = report,
                                         onResult = { result ->
                                             recordSelfTestResult(
                                                 result,
