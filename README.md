@@ -128,9 +128,9 @@ image, and uploads the Debug artifact.
 
 ## Release signing
 
-Release builds now require a production key. Locally, copy
-`signing.properties.example` to `signing.properties` and point it at a private
-`keystore.jks`; both files are ignored by Git. In GitHub Actions, configure
+Release builds now require a production key. Locally, from `android-plugin`, copy
+`signing.properties.example` to `signing.properties` and point it at the private
+repository-level `keystore.jks`; both files are ignored by Git. In GitHub Actions, configure
 `SIGNING_KEYSTORE_BASE64`, `SIGNING_STORE_PASSWORD`, `SIGNING_KEY_ALIAS` and
 `SIGNING_KEY_PASSWORD`. `PRODUCTION_CERT_SHA256` is optional but recommended so CI can
 reject an unexpected certificate.
