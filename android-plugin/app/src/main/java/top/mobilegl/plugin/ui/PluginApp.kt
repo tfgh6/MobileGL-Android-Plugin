@@ -24,7 +24,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -39,10 +38,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -52,8 +48,6 @@ import top.mobilegl.plugin.config.PluginConfig
 import top.mobilegl.plugin.config.RuntimeConfigWriter
 import top.mobilegl.plugin.driver.ExternalLibrary
 import top.mobilegl.plugin.driver.ExternalLibraryRepository
-import top.mobilegl.plugin.renderer.RendererLoadStatus
-import top.mobilegl.plugin.renderer.RendererLoadStatusRepository
 import top.mobilegl.plugin.selftest.SelfTestRepository
 import top.mobilegl.plugin.selftest.SelfTestResult
 import top.mobilegl.plugin.selftest.extractMobileGlBuildInfo
@@ -110,27 +104,8 @@ private fun MobileGlAppShell() {
     var configDirty by remember { mutableStateOf(false) }
     var lastTabIndex by remember { mutableIntStateOf(0) }
     var report by remember { mutableStateOf<SelfTestResult?>(null) }
-    var rendererLoadStatus by remember { mutableStateOf<RendererLoadStatus?>(null) }
-    var rendererStatusRefresh by remember { mutableIntStateOf(0) }
     var probing by remember { mutableStateOf(true) }
     var configSelfTestRequest by remember { mutableStateOf<ConfigSelfTestRequest?>(null) }
-    val lifecycleOwner = LocalLifecycleOwner.current
-
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                rendererStatusRefresh += 1
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-
-    LaunchedEffect(rendererStatusRefresh) {
-        rendererLoadStatus = withContext(Dispatchers.IO) {
-            RendererLoadStatusRepository.read()
-        }
-    }
 
     LaunchedEffect(pagerState.settledPage) {
         lastTabIndex = pagerState.settledPage
@@ -419,7 +394,6 @@ private fun MobileGlAppShell() {
                                 report = report,
                                 probing = probing,
                                 externalCount = externalLibraries.size,
-                                rendererLoadStatus = rendererLoadStatus,
                                 onOpenSettings = { navigateToTab(1) },
                                 onOpenDeviceDetails = {
                                     openSubPage(PluginDestination.DeviceDetails, sourceTab = 0)

@@ -3,38 +3,38 @@ package top.mobilegl.plugin.ui
 
 import org.junit.Assert.assertEquals
 import org.junit.Test
-import top.mobilegl.plugin.renderer.RendererLoadStatus
+import top.mobilegl.plugin.selftest.SelfTestIdentity
+import top.mobilegl.plugin.selftest.SelfTestResult
 
 class HomeTabRendererSourceTest {
     @Test
-    fun reportsTheLibraryKindResolvedByTheRendererProcess() {
-        assertEquals("外置库", rendererLibraryTypeLabel(status("external"), false))
-        assertEquals("内置库", rendererLibraryTypeLabel(status("bundled"), true))
+    fun reportsTheExternalLibraryTestedByDriverPost() {
+        val report = report("/data/user/0/top.mobilegl.plugin.ui/files/libraries/test.so")
+
+        assertEquals("外置库", rendererLibraryTypeLabel(report, configuredExternalRenderer = false))
     }
 
     @Test
-    fun reportsUnloadedWhenTheLastInitializationResolvedNoLibrary() {
-        assertEquals("未加载", rendererLibraryTypeLabel(status("none"), true))
+    fun reportsBundledWhenDriverPostHasNoExternalLibraryIdentity() {
+        assertEquals("内置库", rendererLibraryTypeLabel(report(null), false))
     }
 
     @Test
-    fun fallsBackToTheConfiguredSourceBeforeTheFirstGameLaunch() {
+    fun fallsBackToTheConfiguredSourceWhileDriverPostIsPending() {
         assertEquals("外置库", rendererLibraryTypeLabel(null, true))
         assertEquals("内置库", rendererLibraryTypeLabel(null, false))
     }
 
-    private fun status(libraryKind: String) = RendererLoadStatus(
-        ok = libraryKind != "none",
-        requestedMode = "direct",
-        requestedLibrary = null,
-        expectedSha256 = null,
-        resolvedLibraryKind = libraryKind,
-        resolvedLibrary = null,
-        externalSelected = false,
-        externalLoaded = libraryKind == "external",
-        fallbackUsed = false,
-        missingSymbols = 0,
+    private fun report(libraryPath: String?) = SelfTestResult(
+        ok = true,
         error = null,
-        writtenAt = 0L,
+        backends = emptyList(),
+        rawJson = "{}",
+        finishedAt = 0L,
+        identity = SelfTestIdentity(
+            libraryPath = libraryPath,
+            librarySha256 = libraryPath?.let { "a".repeat(64) },
+            configFingerprint = "b".repeat(64),
+        ),
     )
 }

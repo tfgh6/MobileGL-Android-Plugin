@@ -47,7 +47,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import top.mobilegl.plugin.BuildConfig
 import top.mobilegl.plugin.config.PluginConfig
-import top.mobilegl.plugin.renderer.RendererLoadStatus
 import top.mobilegl.plugin.selftest.SelfTestResult
 import top.mobilegl.plugin.storage.AllFilesAccess
 import java.util.Locale
@@ -190,13 +189,12 @@ internal fun detectedDriverVersions(report: SelfTestResult?): DriverVersions {
 }
 
 internal fun rendererLibraryTypeLabel(
-    status: RendererLoadStatus?,
+    report: SelfTestResult?,
     configuredExternalRenderer: Boolean,
-): String = when (status?.resolvedLibraryKind?.lowercase(Locale.ROOT)) {
-    "external" -> "外置库"
-    "bundled" -> "内置库"
-    "none" -> "未加载"
-    else -> if (configuredExternalRenderer) "外置库" else "内置库"
+): String = if (report?.identity?.libraryPath != null || configuredExternalRenderer) {
+    "外置库"
+} else {
+    "内置库"
 }
 
 @Composable
@@ -205,7 +203,6 @@ internal fun HomeTab(
     report: SelfTestResult?,
     probing: Boolean,
     externalCount: Int,
-    rendererLoadStatus: RendererLoadStatus?,
     onOpenSettings: () -> Unit,
     onOpenDeviceDetails: () -> Unit,
 ) {
@@ -228,7 +225,7 @@ internal fun HomeTab(
     val sfpewUsable = config.sfpewEnabled && BuildConfig.SFPEW_BUNDLED
     val supportsLegacyMinecraft = sfpewUsable
     val rendererLibraryType = rendererLibraryTypeLabel(
-        status = rendererLoadStatus,
+        report = report,
         configuredExternalRenderer = config.activeRendererLibPath != null,
     )
 
