@@ -1,6 +1,9 @@
 name: Build 16 KB MobileGL Debug
 
 on:
+  push:
+    branches:
+      - ci/16kb-native-build
   workflow_dispatch:
 
 permissions:
