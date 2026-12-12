@@ -60,7 +60,7 @@ if (signingPropertiesFile.isFile()) {
 def configuredSigningStore = signingProperties.getProperty('storeFile')
 def signingStoreFile = configuredSigningStore
         ? rootProject.file(configuredSigningStore)
-        : file('../keystore.jks')
+        : rootProject.file('../keystore.jks')
 def signingStorePassword =
         System.getenv('SIGNING_STORE_PASSWORD') ?: signingProperties.getProperty('storePassword')
 def signingKeyAlias =
